@@ -20,7 +20,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ja">
-      <body>{children}</body>
+      <body>
+        {children}
+        <script
+          type="module"
+          src="https://static.cloudflareinsights.com/beacon.min.js"
+          data-cf-beacon='{"token":"a67f5ab046a745f4b0ed7b56bbd27ce4"}'
+        />
+      </body>
     </html>
   );
 }

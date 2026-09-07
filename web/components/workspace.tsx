@@ -997,6 +997,15 @@ export default function Workspace() {
                 {t('コミュニティDiscord', 'Community Discord')}
               </a>
             </nav>
+            <p className="muted">
+              {t(
+                'アクセス数・表示性能の統計をCloudflare Web Analyticsに送信します。ビークル、Definitions、解析結果は送信しません。',
+                'Usage and page performance metrics are sent to Cloudflare Web Analytics. Vehicles, Definitions, and analysis results are not sent.',
+              )}{' '}
+              <a href="https://developers.cloudflare.com/web-analytics/data-metrics/data-origin-and-collection/" target="_blank" rel="noopener noreferrer">
+                {t('詳細', 'Details')}
+              </a>
+            </p>
             {t('非公式ツール · Web試作版', 'Unofficial tool · Web preview')}
           </footer>
         </aside>
