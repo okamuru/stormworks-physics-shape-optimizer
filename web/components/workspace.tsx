@@ -9,7 +9,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { bugReportUrl } from '@/lib/bug-report';
 import { assetUrl } from '@/lib/asset-url';
 import { selectVehicleFiles, removeVehicleFile } from '@/lib/vehicle-files';
 import { PhysicsPreview } from '@/components/physics-preview';
@@ -631,6 +632,15 @@ export default function Workspace() {
           <span>WEB · PREVIEW</span>
         </div>
         <div className="header-actions">
+          <a
+            className={buttonVariants({ variant: 'outline' })}
+            href={bugReportUrl(language)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t('GitHubでバグを報告（新しいタブ）', 'Report a bug on GitHub (new tab)')}
+          >
+            {t('バグ報告', 'Report a bug')}
+          </a>
           <span className="local-badge">
             <ShieldCheck size={16} />
             {t('端末内で処理', 'Local processing')}
