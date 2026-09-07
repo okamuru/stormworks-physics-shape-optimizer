@@ -1,0 +1,1213 @@
+'use client';
+/* Static export serves the original desktop logo without an image optimization server. */
+/* eslint-disable @next/next/no-img-element */
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
+import { Button } from '@/components/ui/button';
+import { assetUrl } from '@/lib/asset-url';
+import { selectVehicleFiles, removeVehicleFile } from '@/lib/vehicle-files';
+import { PhysicsPreview } from '@/components/physics-preview';
+import {
+  BodyManagementPanel,
+  BodyManagementHelp,
+} from '@/components/body-management-panel';
+import { BodyPreviewLayout } from '@/components/body-preview-layout';
+import {
+  bodyManagerReducer,
+  initialBodyHistory,
+  bodyRows,
+  canManageOptimization,
+  optimizedCount,
+  type BodyFilter,
+  type BodySort,
+} from '@/lib/body-management';
+import {
+  EngineClient,
+  definitionsCache,
+  fileData,
+  type Analysis,
+} from '@/lib/engine-client';
+import {
+  FolderOpen,
+  FileUp,
+  Play,
+  Square,
+  Download,
+  RotateCcw,
+  ShieldCheck,
+  ChevronDown,
+  Layers,
+  Check,
+  X,
+} from 'lucide-react';
+
+const fileLimit = 128 * 1024 * 1024,
+  totalLimit = 256 * 1024 * 1024;
+
+export default function Workspace() {
+  const [language, setLanguage] = useState<'ja' | 'en'>('ja');
+  const t = (ja: string, en: string) => (language === 'ja' ? ja : en);
+  const [vehicle, setVehicle] = useState<File | null>(null),
+    [packages, setPackages] = useState<File[]>([]);
+  const [definitions, setDefinitions] = useState<File[]>([]),
+    [remember, setRemember] = useState(false);
+  const [mode, setMode] = useState('standard');
+  const [phase, setPhase] = useState<'idle' | 'loading' | 'running' | 'saving'>(
+    'idle',
+  );
+  const [progress, setProgress] = useState({ percent: 0, message: '' });
+  const [analysis, setAnalysis] = useState<Analysis | null>(null),
+    [error, setError] = useState('');
+  const [logs, setLogs] = useState<string[]>([]);
+  const [optimized, setOptimized] = useState(false),
+    [management, setManagement] = useState(false);
+  const [history, dispatch] = useReducer(
+    bodyManagerReducer,
+    undefined,
+    initialBodyHistory,
+  );
+  const { selection } = history;
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [ghost, setGhost] = useState(true),
+    [ghostOpacity, setGhostOpacity] = useState(0.25),
+    [idleOpacity, setIdleOpacity] = useState(1);
+  const [filter, setFilter] = useState<BodyFilter>('all');
+  const [sort, setSort] = useState<BodySort>('id'),
+    [descending, setDescending] = useState(false);
+  const [resetKey, setResetKey] = useState(0),
+    [focusKey, setFocusKey] = useState(0);
+  const xmlInput = useRef<HTMLInputElement>(null),
+    defsInput = useRef<HTMLInputElement>(null),
+    zipInput = useRef<HTMLInputElement>(null),
+    binInput = useRef<HTMLInputElement>(null);
+  const client = useRef<EngineClient | null>(null),
+    generation = useRef({ value: 0 }),
+    busy = useRef(false),
+    alive = useRef(true),
+    defsTouched = useRef(false);
+  const pending = phase !== 'idle';
+  function pick(index: number | null, add: boolean, cycle = false) {
+    if (!pending) dispatch({ type: 'pick', index, add, cycle });
+  }
+  function getClient() {
+    if (!client.current)
+      client.current = new EngineClient((percent, message) => {
+        setProgress({ percent: Math.max(0, Math.min(100, percent)), message });
+        setLogs((old) =>
+          old.at(-1) === message ? old : [...old.slice(-199), message],
+        );
+      });
+    return client.current;
+  }
+  useEffect(() => {
+    alive.current = true;
+    try {
+      if (localStorage.getItem('spso-language') === 'en')
+        queueMicrotask(() => {
+          if (alive.current) setLanguage('en');
+        });
+    } catch {
+      /* Storage is optional. */
+    }
+    definitionsCache('load')
+      .then((files) => {
+        if (alive.current && !defsTouched.current && files?.length) {
+          setDefinitions(files);
+          setRemember(true);
+        }
+      })
+      .catch(() => {});
+    // This is an imperative worker holder, not a rendered DOM ref. Stop the
+    // newest worker, which can have been replaced since mounting.
+    const workerHolder = client;
+    const requestGeneration = generation.current;
+    return () => {
+      alive.current = false;
+      requestGeneration.value++;
+      workerHolder.current?.stop();
+      workerHolder.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    document.documentElement.lang = language;
+    try {
+      localStorage.setItem('spso-language', language);
+    } catch {}
+  }, [language]);
+  useEffect(() => {
+    if (!management || !analysis || pending) return;
+    const listener = (event: KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey,
+        key = event.key.toLowerCase();
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        (event.target as HTMLElement).closest(
+          'input,select,textarea,[contenteditable="true"]',
+        ) ||
+        (!mod &&
+          (event.target as HTMLElement).closest(
+            '[role="slider"],[role="checkbox"]',
+          ))
+      )
+        return;
+      const selected = [...selection.selected];
+      const ids = analysis.bodies.map((body) => body.index);
+      const eligible = analysis.bodies
+        .filter(
+          (body) =>
+            canManageOptimization(body) && selection.selected.has(body.index),
+        )
+        .map((body) => body.index);
+      if (mod && !event.altKey && key === 'a')
+        dispatch({ type: 'select', ids });
+      else if (mod && !event.altKey && key === 'z')
+        dispatch({ type: event.shiftKey ? 'redo' : 'undo' });
+      else if (mod && !event.altKey && key === 'y') dispatch({ type: 'redo' });
+      else if (key === 'escape') dispatch({ type: 'select', ids: [] });
+      else if (!mod && !event.altKey && key === 'f' && selected.length)
+        setFocusKey((n) => n + 1);
+      else if (!mod && key === 'h') {
+        if (event.altKey) dispatch({ type: 'visibility', ids, visible: true });
+        else if (selected.length)
+          dispatch({
+            type: 'visibility',
+            ids: event.shiftKey
+              ? ids.filter((id) => !selection.selected.has(id))
+              : selected,
+            visible: false,
+          });
+        else return;
+      } else if (
+        !mod &&
+        !event.altKey &&
+        key === ' ' &&
+        eligible.length &&
+        !(event.target as HTMLElement).closest('button,summary')
+      ) {
+        dispatch({
+          type: 'optimization',
+          ids: eligible,
+          optimize: eligible.some((id) => selection.excluded.has(id)),
+        });
+      } else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, [management, analysis, pending, selection]);
+  function chooseVehicle(file?: File) {
+    if (busy.current || !file) return;
+    if (!file.name.toLowerCase().endsWith('.xml')) {
+      setError(t('車両XMLを選択してください。', 'Select a vehicle XML file.'));
+      return;
+    }
+    if (file.size > fileLimit) {
+      setError(
+        t(
+          'Web試作版のXML上限は128 MiBです。大型ファイルはデスクトップ版をご利用ください。',
+          'This Web preview accepts XML files up to 128 MiB. Use the desktop app for larger files.',
+        ),
+      );
+      return;
+    }
+    setVehicle(file);
+    setPackages([]);
+    setAnalysis(null);
+    setError('');
+    setProgress({ percent: 0, message: '' });
+  }
+  function chooseVehicleDrop(files: File[], binsOnly = false) {
+    if (busy.current || !files.length) return;
+    try {
+      const next = selectVehicleFiles(files, vehicle, packages, binsOnly);
+      setVehicle(next.vehicle);
+      setPackages(next.packages);
+      setAnalysis(null);
+      setError('');
+      setProgress({ percent: 0, message: '' });
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : '';
+      const messages: Record<string, string> = {
+        NO_FILES: t(
+          'XMLまたはBINファイルを選択してください。',
+          'Choose XML or BIN files.',
+        ),
+        FILE_TYPE: t(
+          binsOnly
+            ? 'BINファイルを選択してください。'
+            : '車両XMLとBINファイルをドロップしてください。',
+          binsOnly
+            ? 'Choose BIN files.'
+            : 'Drop a vehicle XML and/or BIN files.',
+        ),
+        MULTIPLE_XML: t(
+          '車両XMLは一度に1つ選択してください。',
+          'Select only one vehicle XML at a time.',
+        ),
+        VEHICLE_REQUIRED: t(
+          '先に車両XMLを選ぶか、XMLとBINを一緒にドロップしてください。',
+          'Select a vehicle XML first, or drop the XML and BINs together.',
+        ),
+        XML_SIZE: t(
+          '車両XMLの上限は128 MiBです。',
+          'Vehicle XML: maximum 128 MiB.',
+        ),
+        BIN_SIZE: t(
+          'BINの合計上限は256 MiBです。',
+          'BIN files: maximum 256 MiB in total.',
+        ),
+        DUPLICATE_BIN: t(
+          '同名のBINが複数あります。車両に対応するBINだけを選択してください。',
+          'Duplicate BIN names. Select only the BINs belonging to this vehicle.',
+        ),
+      };
+      setError(
+        messages[code] ??
+          t('ファイルを読み込めませんでした。', 'Could not load the files.'),
+      );
+    }
+  }
+  function removeAttachment(binName?: string) {
+    if (busy.current) return;
+    const next = removeVehicleFile(vehicle, packages, binName);
+    setVehicle(next.vehicle);
+    setPackages(next.packages);
+    setAnalysis(null);
+    setError('');
+    setProgress({ percent: 0, message: '' });
+    if (xmlInput.current) xmlInput.current.value = '';
+    if (binInput.current) binInput.current.value = '';
+  }
+  async function chooseDefinitions(files: File[]) {
+    if (busy.current || !files.length) return;
+    defsTouched.current = true;
+    const list = files.filter(
+      (file) => !file.name.startsWith('._') && /\.(xml|zip)$/i.test(file.name),
+    );
+    if (
+      !list.length ||
+      (list.length !== 1 && list.some((file) => /\.zip$/i.test(file.name)))
+    ) {
+      setError(
+        t(
+          'Definitionsフォルダ、またはそのZIPを選択してください。',
+          'Choose the Definitions folder or a ZIP containing it.',
+        ),
+      );
+      return;
+    }
+    if (list.reduce((sum, file) => sum + file.size, 0) > totalLimit) {
+      setError('Definitions: maximum 256 MiB.');
+      return;
+    }
+    setDefinitions(list);
+    setAnalysis(null);
+    setError('');
+    if (remember)
+      try {
+        await definitionsCache('save', list);
+      } catch {
+        setError(
+          t(
+            'ブラウザへの記憶に失敗しました。今回の読み込みには利用できます。',
+            'Could not cache Definitions. You can still use them for this session.',
+          ),
+        );
+      }
+  }
+  async function analyze(demo = false) {
+    if (busy.current) throw new Error('BUSY');
+    if (!demo && (!vehicle || !definitions.length)) {
+      setError(
+        t(
+          '車両XMLとDefinitionsを選択してください。',
+          'Select a vehicle XML and Definitions first.',
+        ),
+      );
+      return;
+    }
+    busy.current = true;
+    const ticket = ++generation.current.value;
+    setPhase('loading');
+    setError('');
+    setAnalysis(null);
+    setLogs([]);
+    setProgress({
+      percent: 0,
+      message: t(
+        '初回は約12 MBのエンジンを読み込みます…',
+        'Loading the engine (about 12 MB on first use)…',
+      ),
+    });
+    const engine = getClient();
+    try {
+      await engine.request('init');
+      if (ticket !== generation.current.value) return;
+      if (!demo) {
+        setProgress({
+          percent: 0,
+          message: t(
+            'Definitionsを端末内へ読み込み中…',
+            'Reading local Definitions…',
+          ),
+        });
+        const files = await fileData(definitions);
+        if (ticket !== generation.current.value) return;
+        const payload =
+          files.length === 1 && /\.zip$/i.test(files[0].name)
+            ? { archive: files[0].data }
+            : { files };
+        await engine.request(
+          'definitions',
+          payload,
+          files.map((file) => file.data),
+        );
+      }
+      const source = demo ? null : await vehicle!.arrayBuffer(),
+        bin = demo ? [] : await fileData(packages);
+      if (ticket !== generation.current.value) return;
+      setPhase('running');
+      const result = await engine.request<Analysis>(
+        'analyze',
+        { demo, name: vehicle?.name, data: source, packages: bin, mode },
+        source ? [source, ...bin.map((file) => file.data)] : [],
+      );
+      if (ticket !== generation.current.value) return;
+      setAnalysis(result);
+      dispatch({ type: 'reset' });
+      setHovered(null);
+      setFilter('all');
+      setOptimized(false);
+      setProgress({
+        percent: 100,
+        message: t(
+          `解析完了 · ${result.seconds.toFixed(1)}秒`,
+          `Complete · ${result.seconds.toFixed(1)} seconds`,
+        ),
+      });
+      return {
+        name: result.name,
+        current: result.current,
+        optimized: result.optimized,
+        bodies: result.bodies.length,
+      };
+    } catch (err) {
+      if (ticket !== generation.current.value) return;
+      setError(String((err as Error).message));
+      engine.stop();
+      client.current = null;
+    } finally {
+      if (ticket === generation.current.value) {
+        busy.current = false;
+        setPhase('idle');
+      }
+    }
+  }
+  function stop() {
+    generation.current.value++;
+    client.current?.stop();
+    client.current = null;
+    busy.current = false;
+    setPhase('idle');
+    setAnalysis(null);
+    setError('');
+    setProgress({
+      percent: 0,
+      message: t(
+        '停止しました。解析用メモリを解放しました。',
+        'Stopped. The analysis worker and its memory have been released.',
+      ),
+    });
+  }
+  async function save() {
+    if (busy.current || !analysis?.canOptimize) return;
+    busy.current = true;
+    setPhase('saving');
+    setError('');
+    const ticket = generation.current.value;
+    try {
+      const output = await getClient().request<{
+        name: string;
+        data: Uint8Array;
+      }>('export', { excluded: [...selection.excluded] });
+      if (ticket !== generation.current.value) return;
+      const url = URL.createObjectURL(
+        new Blob([new Uint8Array(output.data)], {
+          type: output.name.endsWith('.zip')
+            ? 'application/zip'
+            : 'application/xml',
+        }),
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = output.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      if (ticket === generation.current.value)
+        setError(String((err as Error).message));
+    } finally {
+      if (ticket === generation.current.value) {
+        busy.current = false;
+        setPhase('idle');
+      }
+    }
+  }
+  const actions = useRef({ analyze, stop, analysis, phase, selection });
+  useLayoutEffect(() => {
+    actions.current = { analyze, stop, analysis, phase, selection };
+  });
+  useEffect(() => {
+    type Tool = {
+      name: string;
+      description: string;
+      inputSchema: object;
+      annotations: object;
+      execute: (input: unknown) => unknown;
+    };
+    const context = (
+      document as Document & {
+        modelContext?: {
+          registerTool: (
+            tool: Tool,
+            options: { signal: AbortSignal },
+          ) => void | Promise<void>;
+        };
+      }
+    ).modelContext;
+    if (!context?.registerTool) return;
+    const controller = new AbortController(),
+      schema = { type: 'object', properties: {}, additionalProperties: false };
+    const validate = (input: unknown) => {
+      if (
+        !input ||
+        typeof input !== 'object' ||
+        Array.isArray(input) ||
+        Object.keys(input).length
+      )
+        throw new Error('Expected an empty object');
+    };
+    const tools: Tool[] = [
+      {
+        name: 'spso_read_status',
+        description:
+          'Read analysis status and shape totals. Does not read or send file contents.',
+        inputSchema: schema,
+        annotations: { readOnlyHint: true, untrustedContentHint: true },
+        execute(input) {
+          validate(input);
+          const a = actions.current;
+          return {
+            phase: a.phase,
+            name: a.analysis?.name,
+            current: a.analysis?.current,
+            optimized: a.analysis?.canOptimize
+              ? a.analysis.bodies.reduce(
+                  (sum, body) =>
+                    sum +
+                    (a.selection.excluded.has(body.index)
+                      ? body.current
+                      : (body.optimized ?? body.current)),
+                  0,
+                )
+              : null,
+            excludedBodies: [...a.selection.excluded],
+          };
+        },
+      },
+      {
+        name: 'spso_analyze_selected_vehicle',
+        description:
+          'Analyze the vehicle and Definitions already selected by the user, locally. Does not save or upload files.',
+        inputSchema: schema,
+        annotations: { readOnlyHint: false, untrustedContentHint: true },
+        async execute(input) {
+          validate(input);
+          const result = await actions.current.analyze();
+          if (!result)
+            throw new Error(
+              'Analysis was not completed. Check file selection or the visible error.',
+            );
+          return result;
+        },
+      },
+      {
+        name: 'spso_stop_analysis',
+        description:
+          'Stop the current local analysis and discard its incomplete result.',
+        inputSchema: schema,
+        annotations: { readOnlyHint: false, untrustedContentHint: false },
+        execute(input) {
+          validate(input);
+          actions.current.stop();
+          return { stopped: true };
+        },
+      },
+    ];
+    for (const tool of tools)
+      try {
+        Promise.resolve(
+          context.registerTool(tool, { signal: controller.signal }),
+        ).catch(() => {});
+      } catch {}
+    return () => controller.abort();
+  }, []);
+  const rows = useMemo(
+    () => bodyRows(analysis?.bodies || [], selection, filter, sort, descending),
+    [analysis, selection, filter, sort, descending],
+  );
+  const selectedBodies =
+    analysis?.bodies.filter((body) => selection.selected.has(body.index)) || [];
+  const selectedCurrent = selectedBodies.reduce(
+    (sum, body) => sum + body.current,
+    0,
+  );
+  const selectedAfter = selectedBodies.reduce(
+    (sum, body) => sum + optimizedCount(body, selection),
+    0,
+  );
+  const after = analysis?.canOptimize
+    ? analysis.bodies.reduce(
+        (sum, body) =>
+          sum +
+          (selection.excluded.has(body.index)
+            ? body.current
+            : (body.optimized ?? body.current)),
+        0,
+      )
+    : null;
+  const partial = analysis?.bodies.some(
+    (body) => body.excludedComponents || body.flooderExcluded,
+  );
+
+  return (
+    <main className="spso-app">
+      <header className="topbar">
+        <div className="brand">
+          <img
+            className="brand-logo"
+            src={assetUrl('/spso-logo.png')}
+            width={36}
+            height={36}
+            alt=""
+          />
+          <strong>SPSO</strong>
+          <span>WEB · PREVIEW</span>
+        </div>
+        <div className="header-actions">
+          <span className="local-badge">
+            <ShieldCheck size={16} />
+            {t('端末内で処理', 'Local processing')}
+          </span>
+          <select
+            aria-label="Language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value as 'ja' | 'en')}
+          >
+            <option value="ja">日本語</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </header>
+      <div className="workspace">
+        <aside className="sidebar">
+          <div>
+            <h1>Stormworks Physics Shape Optimizer</h1>
+          </div>
+          <section>
+            <h2>
+              <span className="step-number">1</span>
+              {t('車両ファイル', 'Vehicle file')}
+            </h2>
+            <div
+              className="dropzone"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                chooseVehicleDrop(Array.from(e.dataTransfer.files));
+              }}
+            >
+              <FileUp size={27} />
+              <p>
+                {vehicle?.name ||
+                  t(
+                    '車両XML・BINをドロップ',
+                    'Drop vehicle XML / BIN files here',
+                  )}
+              </p>
+              {vehicle && (
+                <span className="muted">
+                  {(vehicle.size / 1024 / 1024).toFixed(2)} MB
+                </span>
+              )}
+              {packages.length > 0 && (
+                <span className="file-status">{packages.length} BIN</span>
+              )}
+              <span className="muted">
+                {t(
+                  'BINは複数まとめて追加できます。',
+                  'You can add multiple BIN files together.',
+                )}
+              </span>
+              <Button
+                variant="outline"
+                onClick={() => xmlInput.current?.click()}
+                disabled={pending}
+              >
+                {t('XMLを選択', 'Choose XML')}
+              </Button>
+              {vehicle && (
+                <Button
+                  variant="ghost"
+                  disabled={pending}
+                  onClick={() => removeAttachment()}
+                >
+                  <X size={14} />
+                  {t('XML・BINを解除', 'Clear XML and BINs')}
+                </Button>
+              )}
+            </div>
+            <input
+              hidden
+              ref={xmlInput}
+              type="file"
+              accept=".xml"
+              onChange={(e) => chooseVehicle(e.target.files?.[0])}
+            />
+            {packages.length > 0 && (
+              <ul
+                className="attachment-list"
+                aria-label={t('選択中のBIN', 'Selected BIN files')}
+              >
+                {packages.map((file) => (
+                  <li key={file.name}>
+                    <span>
+                      <span className="attachment-name">{file.name}</span>
+                      <small className="muted">
+                        {(file.size / 1024).toFixed(1)} KiB
+                      </small>
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={pending}
+                      aria-label={t(
+                        `${file.name}を解除`,
+                        `Remove ${file.name}`,
+                      )}
+                      title={t(
+                        '読み込みを解除（元ファイルは残ります）',
+                        'Remove attachment (original file is kept)',
+                      )}
+                      onClick={() => removeAttachment(file.name)}
+                    >
+                      <X size={16} />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <details>
+              <summary>
+                {t(
+                  'Component MODのBINがある場合',
+                  'Using custom component BINs?',
+                )}
+                <ChevronDown size={14} />
+              </summary>
+              <p className="muted">
+                {t(
+                  '車両XMLと同名のフォルダにあるBINを追加してください。上の欄か下の欄へドロップできます。同名BINは置き換えます。',
+                  'Add BIN files from the folder matching the vehicle XML name. Drop them above or below. Matching BIN names are replaced.',
+                )}
+              </p>
+              <div
+                className="dropzone"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  chooseVehicleDrop(Array.from(e.dataTransfer.files), true);
+                }}
+              >
+                <p>{t('BINファイルをドロップ', 'Drop BIN files here')}</p>
+                <Button
+                  variant="outline"
+                  disabled={pending || !vehicle}
+                  onClick={() => binInput.current?.click()}
+                >
+                  {packages.length
+                    ? `${packages.length} BIN`
+                    : t('BINを追加', 'Add BIN files')}
+                </Button>
+              </div>
+              <input
+                hidden
+                ref={binInput}
+                type="file"
+                multiple
+                accept=".bin"
+                onChange={(e) => {
+                  chooseVehicleDrop(Array.from(e.target.files || []), true);
+                  e.target.value = '';
+                }}
+              />
+            </details>
+          </section>
+          <section>
+            <h2>
+              <span className="step-number">2</span>
+              {t('ブロック定義', 'Block Definitions')}
+            </h2>
+            <p className="muted">
+              {t(
+                'ゲームのインストール先にあるフォルダを選択します。',
+                'Choose the folder in your Stormworks installation.',
+              )}
+              <code>rom/data/definitions</code>
+            </p>
+            <div className="button-row">
+              <Button
+                variant="outline"
+                onClick={() => defsInput.current?.click()}
+                disabled={pending}
+              >
+                <FolderOpen />
+                {t('フォルダ', 'Folder')}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => zipInput.current?.click()}
+                disabled={pending}
+              >
+                ZIP
+              </Button>
+            </div>
+            <input
+              hidden
+              ref={defsInput}
+              type="file"
+              multiple
+              {...{ webkitdirectory: '' }}
+              onChange={(e) =>
+                void chooseDefinitions(Array.from(e.target.files || []))
+              }
+            />
+            <input
+              hidden
+              ref={zipInput}
+              type="file"
+              accept=".zip"
+              onChange={(e) =>
+                void chooseDefinitions(Array.from(e.target.files || []))
+              }
+            />
+            {definitions.length > 0 && (
+              <p className="file-status">
+                <Check size={15} />
+                {definitions.length === 1
+                  ? definitions[0].name
+                  : `${definitions.length} XML`}
+              </p>
+            )}
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={remember}
+                disabled={pending}
+                onChange={async (e) => {
+                  const checked = e.target.checked;
+                  defsTouched.current = true;
+                  setRemember(checked);
+                  try {
+                    await definitionsCache(
+                      checked ? 'save' : 'clear',
+                      definitions,
+                    );
+                  } catch {
+                    setError(
+                      t(
+                        'Definitionsをブラウザに記憶できませんでした。',
+                        'Could not update the browser cache.',
+                      ),
+                    );
+                  }
+                }}
+              />
+              {t(
+                'Definitionsをこのブラウザに記憶',
+                'Remember Definitions in this browser',
+              )}
+            </label>
+            <details>
+              <summary>
+                {t(
+                  'フォルダの場所・読み込みについて',
+                  'Folder location & file access',
+                )}
+                <ChevronDown size={14} />
+              </summary>
+              <p className="muted">
+                Windows: Steam →
+                steamapps/common/Stormworks/rom/data/definitions
+              </p>
+              <p className="muted">
+                macOS: stormworks.app → Contents/Resources/rom/data/definitions
+              </p>
+              <p className="muted">
+                {t(
+                  'macOSで.app内を選べない場合は、Definitionsを別の場所へコピーするかZIPにして選択してください。フォルダ選択時の「アップロード」という表示はブラウザの文言です。このツールはサーバーに送信しません。ゲーム更新後は選び直してください。',
+                  'If macOS cannot select inside the .app, copy Definitions elsewhere or ZIP the folder. A browser may label folder selection “Upload”; this tool does not send these files to a server. Reselect after game updates.',
+                )}
+              </p>
+            </details>
+          </section>
+          <section>
+            <h2>
+              <span className="step-number">3</span>
+              {t('解析する', 'Analyze')}
+            </h2>
+            <label className="field-label">
+              {t('探索モード', 'Search mode')}
+              <select
+                value={mode}
+                disabled={pending}
+                onChange={(e) => setMode(e.target.value)}
+              >
+                <option value="standard">
+                  {t('標準 · 64評価', 'Standard · 64 evaluations')}
+                </option>
+                <option value="deep">
+                  {t('深掘り · 最大3段階', 'Deep · up to 3 stages')}
+                </option>
+                <option value="thorough">
+                  {t('徹底 · 最大6段階', 'Thorough · up to 6 stages')}
+                </option>
+              </select>
+            </label>
+            <p className="muted">
+              {t(
+                'Web版はCPUワーカー1つで解析します。',
+                'The Web preview uses one analysis worker.',
+              )}
+            </p>
+            <Button
+              size="lg"
+              disabled={pending || !vehicle || !definitions.length}
+              onClick={() => void analyze()}
+            >
+              <Play />
+              {t('解析を開始', 'Start analysis')}
+            </Button>
+            {pending && (
+              <Button variant="destructive" size="lg" onClick={stop}>
+                <Square />
+                {t('停止', 'Stop')}
+              </Button>
+            )}
+          </section>
+          <footer>
+            IrisNuiYaMa_164 ·{' '}
+            <a href={assetUrl('/LICENSE.txt')} target="_blank" rel="noreferrer">
+              GPL-3.0
+            </a>
+            <br />
+            <a href={assetUrl('/source.zip')} download="spso-web-source.zip">
+              {t('Web版ソース', 'Web source')}
+            </a>
+            <nav
+              className="community-links"
+              aria-label={t('コミュニティ', 'Community')}
+            >
+              <a
+                href="https://github.com/okamuru/stormworks-physics-shape-optimizer"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                GitHub
+              </a>
+              <a
+                href="https://discord.gg/XbacMcvGut"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('コミュニティDiscord', 'Community Discord')}
+              </a>
+            </nav>
+            {t('非公式ツール · Web試作版', 'Unofficial tool · Web preview')}
+          </footer>
+        </aside>
+        <section className="main-panel">
+          <div className="workspace-heading">
+            <div>
+              <h2>
+                {analysis?.name ||
+                  vehicle?.name ||
+                  t('解析結果', 'Analysis results')}
+              </h2>
+            </div>
+            <Button
+              size="lg"
+              disabled={pending || !analysis?.canOptimize}
+              onClick={() => void save()}
+            >
+              <Download />
+              {t(
+                phase === 'saving' ? '保存中…' : '最適化コピーを保存',
+                phase === 'saving' ? 'Saving…' : 'Save optimized copy',
+              )}
+            </Button>
+          </div>
+          <div className="metrics">
+            {[
+              [
+                t('現在の予測Shape', 'Current predicted shapes'),
+                analysis?.current,
+              ],
+              [t('最適化後の予測Shape', 'Optimized predicted shapes'), after],
+              [t('Component数', 'Components'), analysis?.components],
+            ].map(([label, value], index) => (
+              <div className="metric" key={index}>
+                <span>{label}</span>
+                <strong>
+                  {value == null ? '—' : Number(value).toLocaleString()}
+                  {partial && index < 2 && <small> + ?</small>}
+                </strong>
+              </div>
+            ))}
+          </div>
+          {(pending || progress.message) && (
+            <output className="progress-box" aria-live="polite">
+              <div>
+                <span>
+                  {language === 'en' && /[ぁ-龠]/.test(progress.message)
+                    ? `${phase === 'loading' ? 'Preparing local engine' : 'Analyzing vehicle'} · ${progress.percent}%`
+                    : progress.message}
+                </span>
+                <strong>{progress.percent}%</strong>
+              </div>
+              <progress
+                max={100}
+                value={phase === 'saving' ? 100 : progress.percent}
+              />
+            </output>
+          )}
+          {error && (
+            <div className="error-panel" role="alert">
+              <strong>
+                {t('処理できませんでした', 'Could not complete this operation')}
+              </strong>
+              <pre>{error}</pre>
+              <p>
+                {t(
+                  'ファイルの内容は変更されていません。',
+                  'Your original files have not been changed.',
+                )}
+              </p>
+            </div>
+          )}
+          {analysis && (
+            <p className="result-summary">
+              {after !== null
+                ? t(
+                    `予測 ${analysis.current - after} Shape削減`,
+                    `Predicted reduction: ${analysis.current - after} shapes`,
+                  )
+                : t(
+                    '一部の解析が未対応です',
+                    'Some parts could not be analyzed',
+                  )}
+              <span>
+                {analysis.bodies.length} Bodies · Rust / WebAssembly
+                {selection.excluded.size > 0
+                  ? ` · ${selection.excluded.size} ${t('Bodyを除外', 'Bodies excluded')}`
+                  : ''}
+              </span>
+            </p>
+          )}
+          <div className="preview-panel">
+            <div className="preview-toolbar">
+              <div className="view-tabs">
+                <button
+                  aria-pressed={!management}
+                  onClick={() => {
+                    setManagement(false);
+                    setHovered(null);
+                  }}
+                >
+                  {t('3Dプレビュー', '3D preview')}
+                </button>
+                <button
+                  aria-pressed={management}
+                  onClick={() => {
+                    setManagement(true);
+                    setHovered(null);
+                  }}
+                >
+                  <Layers size={15} />
+                  {t('ボディ管理', 'Body management')}
+                </button>
+              </div>
+              <div className="view-actions">
+                <select
+                  aria-label={t('表示する状態', 'Preview state')}
+                  disabled={!analysis}
+                  value={optimized ? 'after' : 'before'}
+                  onChange={(e) => setOptimized(e.target.value === 'after')}
+                >
+                  <option value="before">{t('現在', 'Current')}</option>
+                  <option value="after">{t('最適化後', 'Optimized')}</option>
+                </select>
+                <button
+                  title={t('視点リセット', 'Reset view')}
+                  aria-label={t('視点リセット', 'Reset view')}
+                  onClick={() => setResetKey((n) => n + 1)}
+                >
+                  <RotateCcw size={18} />
+                </button>
+              </div>
+            </div>
+            {analysis ? (
+              <BodyPreviewLayout
+                management={management}
+                layers={
+                  <BodyManagementPanel
+                    bodies={analysis.bodies}
+                    rows={rows}
+                    history={history}
+                    dispatch={dispatch}
+                    filter={filter}
+                    setFilter={setFilter}
+                    sort={sort}
+                    setSort={setSort}
+                    descending={descending}
+                    setDescending={setDescending}
+                    ghost={ghost}
+                    setGhost={setGhost}
+                    ghostOpacity={ghostOpacity}
+                    setGhostOpacity={setGhostOpacity}
+                    idleOpacity={idleOpacity}
+                    setIdleOpacity={setIdleOpacity}
+                    hovered={hovered}
+                    onHover={setHovered}
+                    pending={pending}
+                    t={t}
+                  />
+                }
+              >
+                <div className="preview-stage">
+                  {management && (
+                    <div className="body-selection-summary" aria-live="polite">
+                      {selectedBodies.length
+                        ? t(
+                            `${selectedBodies.length === 1 ? 'Body ' + selectedBodies[0].index : selectedBodies.length + ' Body'} 選択 · ${selectedCurrent} → ${selectedAfter} Shapes`,
+                            `${selectedBodies.length === 1 ? 'Body ' + selectedBodies[0].index : selectedBodies.length + ' Bodies'} selected · ${selectedCurrent} → ${selectedAfter} Shapes`,
+                          )
+                        : t(
+                            '未選択 · Bodyをクリックして選択',
+                            'No selection · Click a Body to select',
+                          )}
+                    </div>
+                  )}
+                  <PhysicsPreview
+                    analysis={analysis}
+                    optimized={optimized}
+                    management={management}
+                    {...selection}
+                    ghost={ghost}
+                    ghostOpacity={ghostOpacity}
+                    idleOpacity={idleOpacity}
+                    resetKey={resetKey}
+                    focusKey={focusKey}
+                    onPick={pick}
+                    hovered={hovered}
+                    onHover={setHovered}
+                    errorLabel={t(
+                      '3D描画を利用できません。解析・XML保存はそのまま利用できます。ページを再読み込みするかWebGL対応ブラウザをご利用ください。',
+                      '3D rendering is unavailable. Analysis and saving still work. Reload or use a WebGL-capable browser.',
+                    )}
+                  />
+                </div>
+              </BodyPreviewLayout>
+            ) : (
+              <div className="empty-preview">
+                <img src={assetUrl('/spso-logo.png')} width={64} height={64} alt="" />
+                <p>
+                  {t(
+                    '車両XMLとDefinitionsを選んで解析すると、ここに表示されます。',
+                    'Select a vehicle XML and Definitions, then start analysis.',
+                  )}
+                </p>
+              </div>
+            )}
+            <div className="preview-hints">
+              {t(
+                '左ドラッグ：回転  ·  右ドラッグ：移動  ·  ホイール：ズーム',
+                'Left drag: rotate  ·  Right drag: pan  ·  Wheel: zoom',
+              )}
+            </div>
+          </div>
+          <div className="below-preview">
+            <details>
+              <summary>
+                {t('使い方', 'How to use')}
+                <ChevronDown size={16} />
+              </summary>
+              <p className="muted">
+                {t(
+                  'ビークルXMLとDefinitionsを読み込み、解析を開始します。結果を確認したら、最適化コピーを保存してください。',
+                  'Load your vehicle XML and Definitions, then start analysis. Review the results and save an optimized copy.',
+                )}
+              </p>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                onClick={() => void analyze(true)}
+              >
+                {t('サンプルで試す', 'Try the sample')}
+              </Button>
+            </details>
+            <BodyManagementHelp t={t} />
+            <details>
+              <summary>
+                {t('詳細ログ・注意事項', 'Detailed log & limitations')}
+                <ChevronDown size={16} />
+              </summary>
+              <p className="muted">
+                {t(
+                  '大切な車両はバックアップし、結果をゲーム内F2表示で確認してください。処理できるサイズは、ブラウザと端末の空きメモリによって異なります。',
+                  'Keep backups and check results with the in-game F2 view. Supported vehicle size depends on your browser and available device memory.',
+                )}
+              </p>
+              {partial && (
+                <p className="warning">
+                  {t(
+                    '「+ ?」は予測できない部分を含む参考値です。これらのComponentは保持します。',
+                    '“+ ?” means some parts are excluded from prediction. Those components are preserved.',
+                  )}
+                </p>
+              )}
+              {analysis?.warnings.map((warning, i) => (
+                <p className="warning" key={i}>
+                  {warning}
+                </p>
+              ))}
+              <pre>
+                {logs.join('\n') ||
+                  t('まだ解析していません。', 'No analysis yet.')}
+              </pre>
+            </details>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
