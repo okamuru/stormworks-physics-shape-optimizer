@@ -1,3 +1,19 @@
+.language-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.topbar {
+  flex-wrap: wrap;
+  min-height: 72px;
+  height: auto !important;
+  gap: 12px;
+  padding-block: 12px !important;
+}
+.header-actions {
+  flex-wrap: wrap;
+}
 .spso-app {
   min-height: 100dvh;
   background: #f6f8fc;
@@ -816,6 +832,130 @@ button:disabled {
   background: #20314b;
   color: #dce6f5;
   border-color: #405373;
+}
+/* Keep the 3D canvas and Body colors unchanged; theme only the interface. */
+.dark {
+  --background: #101725;
+  --foreground: #e4ebf6;
+  --card: #182235;
+  --card-foreground: #e4ebf6;
+  --popover: #182235;
+  --popover-foreground: #e4ebf6;
+  --primary: #a482f2;
+  --primary-foreground: #171025;
+  --secondary: #25334a;
+  --secondary-foreground: #e4ebf6;
+  --accent: #2a3850;
+  --accent-foreground: #e4ebf6;
+  --muted: #25334a;
+  --muted-foreground: #a8b7ce;
+  --border: #3c4b63;
+  --input: #3c4b63;
+  --ring: #ad7cff;
+}
+.dark .spso-app {
+  background: var(--background);
+  color: var(--foreground);
+}
+.dark
+  :is(.topbar, .sidebar, .metric, .below-preview details, .body-layer-table) {
+  background: #182235;
+  border-color: #3c4b63;
+}
+.dark .spso-app select {
+  background: #202d43;
+  color: #e4ebf6;
+  border-color: #3c4b63;
+}
+.dark
+  :is(.dropzone, .sidebar code, .below-preview pre, .body-layer-table thead) {
+  background: #202d43;
+  border-color: #52657f;
+}
+.dark
+  :is(
+    .muted,
+    .brand span,
+    .metric span,
+    .sidebar footer,
+    .result-summary span,
+    .body-layers-heading span,
+    .layer-opacity output,
+    .body-layer-table th,
+    .layer-identity small,
+    .layer-shape-count small,
+    .fixed-body,
+    .body-no-results,
+    .body-layers-note,
+    .body-shortcut-groups dd,
+    .key-hints dd
+  ) {
+  color: #a8b7ce;
+}
+.dark
+  :is(
+    .community-links a,
+    .dropzone > svg,
+    .metric strong,
+    .result-summary,
+    .body-shortcut-groups dt,
+    .key-hints dt
+  ) {
+  color: #ba9aff;
+}
+.dark :is(.step-number, .progress-box, .body-bulk) {
+  background: #33264c;
+  color: #d7c3ff;
+}
+.dark .body-bulk p {
+  color: #d7c3ff;
+}
+.dark :is(.local-badge, .file-status) {
+  color: #81d6b6;
+}
+.dark .error-panel {
+  background: #40242d;
+  color: #ffb6bd;
+  border-color: #8f4a58;
+}
+.dark .warning {
+  background: #3b321f;
+  color: #f1ce7b;
+}
+.dark .layer-body-name svg {
+  color: #f1ce7b;
+}
+.dark .body-layers {
+  background: #151f30;
+  color: #e4ebf6;
+  --background: #202d43;
+  --border: #3c4b63;
+  --input: #3c4b63;
+}
+.dark :is(.attachment-list li, .body-layer-table td) {
+  border-color: #3c4b63;
+}
+.dark .body-layer-divider {
+  background: #34435a;
+}
+.dark .body-layer-table tbody tr[data-hovered='true'] {
+  background: #203c54;
+}
+.dark .body-layer-table tbody tr[data-selected='true'] {
+  background: #44325f;
+}
+.dark .body-layer-table tbody tr[data-selected='true'][data-hovered='true'] {
+  background: #554071;
+}
+.dark .body-layer-table tr[data-hidden='true'] .layer-identity {
+  color: #99a7bc;
+}
+.dark .progress-box progress::-webkit-progress-bar {
+  background: #493960;
+}
+.spso-app select:focus-visible {
+  outline: 2px solid #ad7cff;
+  outline-offset: 3px;
 }
 .sidebar footer a:hover {
   text-decoration: underline;

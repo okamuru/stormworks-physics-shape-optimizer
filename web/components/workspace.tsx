@@ -92,6 +92,34 @@ export default function Workspace() {
     alive = useRef(true),
     defsTouched = useRef(false);
   const pending = phase !== 'idle';
+  const [theme, setTheme] = useState<'auto' | 'light' | 'dark'>('auto');
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  useEffect(() => {
+    let savedTheme: 'auto' | 'light' | 'dark' = 'auto';
+    try {
+      const saved = localStorage.getItem('spso-theme');
+      if (saved === 'light' || saved === 'dark') savedTheme = saved;
+    } catch {}
+    queueMicrotask(() => {
+      setTheme(savedTheme);
+      setPreferencesReady(true);
+    });
+  }, []);
+  useEffect(() => {
+    if (!preferencesReady) return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const applyTheme = () => {
+      const dark = theme === 'dark' || (theme === 'auto' && media.matches);
+      document.documentElement.classList.toggle('dark', dark);
+      document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+    };
+    applyTheme();
+    media.addEventListener('change', applyTheme);
+    try {
+      localStorage.setItem('spso-theme', theme);
+    } catch {}
+    return () => media.removeEventListener('change', applyTheme);
+  }, [theme, preferencesReady]);
   function pick(index: number | null, add: boolean, cycle = false) {
     if (!pending) dispatch({ type: 'pick', index, add, cycle });
   }
@@ -135,11 +163,12 @@ export default function Workspace() {
     };
   }, []);
   useEffect(() => {
+    if (!preferencesReady) return;
     document.documentElement.lang = language;
     try {
       localStorage.setItem('spso-language', language);
     } catch {}
-  }, [language]);
+  }, [language, preferencesReady]);
   useEffect(() => {
     if (!management || !analysis || pending) return;
     const listener = (event: KeyboardEvent) => {
@@ -606,14 +635,31 @@ export default function Workspace() {
             <ShieldCheck size={16} />
             {t('端末内で処理', 'Local processing')}
           </span>
-          <select
-            aria-label="Language"
-            value={language}
-            onChange={(e) => setLanguage(e.target.value as 'ja' | 'en')}
-          >
-            <option value="ja">日本語</option>
-            <option value="en">English</option>
-          </select>
+          <label className="language-setting">
+            <span>Language</span>
+            <select
+              aria-label="Language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as 'ja' | 'en')}
+            >
+              <option value="ja">日本語</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <label className="language-setting">
+            <span>{t('配色', 'Theme')}</span>
+            <select
+              value={theme}
+              disabled={!preferencesReady}
+              onChange={(event) =>
+                setTheme(event.target.value as 'auto' | 'light' | 'dark')
+              }
+            >
+              <option value="auto">{t('自動', 'Auto')}</option>
+              <option value="light">{t('ライト', 'Light')}</option>
+              <option value="dark">{t('ダーク', 'Dark')}</option>
+            </select>
+          </label>
         </div>
       </header>
       <div className="workspace">
@@ -1138,7 +1184,12 @@ export default function Workspace() {
               </BodyPreviewLayout>
             ) : (
               <div className="empty-preview">
-                <img src={assetUrl('/spso-logo.png')} width={64} height={64} alt="" />
+                <img
+                  src={assetUrl('/spso-logo.png')}
+                  width={64}
+                  height={64}
+                  alt=""
+                />
                 <p>
                   {t(
                     '車両XMLとDefinitionsを選んで解析すると、ここに表示されます。',
