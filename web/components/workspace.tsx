@@ -629,7 +629,7 @@ export default function Workspace() {
             alt=""
           />
           <strong>SPSO</strong>
-          <span>WEB · PREVIEW</span>
+          <span>WEB · ALPHA</span>
         </div>
         <div className="header-actions">
           <a
