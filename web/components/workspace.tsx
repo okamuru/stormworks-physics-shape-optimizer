@@ -48,6 +48,8 @@ import {
   X,
 } from 'lucide-react';
 
+import { analysisErrorMessage, missingDefinitionId } from '@/lib/analysis-error';
+
 const fileLimit = 128 * 1024 * 1024,
   totalLimit = 256 * 1024 * 1024;
 
@@ -1069,7 +1071,13 @@ export default function Workspace() {
               <strong>
                 {t('処理できませんでした', 'Could not complete this operation')}
               </strong>
-              <pre>{error}</pre>
+              <pre>{analysisErrorMessage(error, language)}</pre>
+              {missingDefinitionId(error) && (
+                <details>
+                  <summary>{t('技術的な詳細', 'Technical details')}</summary>
+                  <pre>{error}</pre>
+                </details>
+              )}
               <p>
                 {t(
                   'ファイルの内容は変更されていません。',
