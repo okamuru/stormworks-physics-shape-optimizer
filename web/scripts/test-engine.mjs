@@ -35,12 +35,38 @@ for (const name of ['test_native_merge', 'test_native_merge_abi_v3']) {
 }
 engine.python.runPython(`
 import unittest, gc
+from swphysics.surface_graph import _SearchEdgeContainer, _insert_search_edge, _remove_search_edge
+
+class FlooderEdgeTests(unittest.TestCase):
+    def test_removed_edges_do_not_retain_the_rest_of_the_walk(self):
+        ring = _SearchEdgeContainer()
+        first = last = _insert_search_edge(ring, None, ((0, 0, 0), 0))
+        for i in range(1, 10001):
+            last = _insert_search_edge(ring, last, ((i, 0, 0), 0))
+        # Keep the first edge alive like a local in the surface crawl.
+        # A stale next link would retain a chain of thousands of removed edges.
+        for i in range(10000):
+            edge = ring.first
+            self.assertEqual(edge.key[0][0], i)
+            _remove_search_edge(ring, edge)
+            self.assertIsNone(edge.previous)
+            self.assertIsNone(edge.next)
+        self.assertIs(ring.first, last)
+        self.assertIs(last.previous, last)
+        self.assertIs(last.next, last)
+        _remove_search_edge(ring, last)
+        self.assertIsNone(ring.first)
+        self.assertIsNone(last.previous)
+        self.assertIsNone(last.next)
+        del first
+
 from test_native_merge import NativeMergeTests
 from test_native_merge_abi_v3 import NativeMergeAbiV3Tests
 import test_native_merge_abi_v3 as abi_cases
 from web_native import WasmPreparedEvaluator
 abi_cases.NativePreparedMergeEvaluator = WasmPreparedEvaluator
 suite = unittest.TestSuite()
+suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FlooderEdgeTests))
 for name in ('test_random_geometry_and_orders_match_python_reference',
              'test_overlap_latest_winner_matches_python_for_both_orders',
              'test_overlap_seed_plane_and_triple_winner_match_python'):

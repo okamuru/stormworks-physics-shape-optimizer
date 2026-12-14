@@ -143,11 +143,14 @@ def _remove_search_edge(
 ) -> None:
     if node.next is node:
         container.first = None
-        return
-    if container.first is node:
-        container.first = node.next
-    node.previous.next = node.next
-    node.next.previous = node.previous
+    else:
+        if container.first is node:
+            container.first = node.next
+        node.previous.next = node.next
+        node.next.previous = node.previous
+    # A crawl local can keep a removed edge alive for the rest of the walk.
+    # Releasing a long chain of stale links can overflow Pyodide's stack.
+    node.previous = node.next = None
 
 
 def set_surface_occupied_explode(bits: int, surface_type: int) -> int:
@@ -529,7 +532,8 @@ def crawl_compartment_surface_nodes(
         elif current.next.key == matching_key:
             matching = current.next
         if matching is not None:
-            _remove_search_edge(container, matching)
+            if matching is not current:
+                _remove_search_edge(container, matching)
             _remove_search_edge(container, current)
             continue
 
