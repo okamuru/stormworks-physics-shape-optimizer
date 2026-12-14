@@ -36,6 +36,11 @@ import {
 } from '@/lib/engine-client';
 import {
   FolderOpen,
+  Archive,
+  Box,
+  Bug,
+  Maximize,
+  Minimize,
   FileUp,
   Play,
   Square,
@@ -48,7 +53,10 @@ import {
   X,
 } from 'lucide-react';
 
-import { analysisErrorMessage, missingDefinitionId } from '@/lib/analysis-error';
+import {
+  analysisErrorMessage,
+  missingDefinitionId,
+} from '@/lib/analysis-error';
 
 const fileLimit = 128 * 1024 * 1024,
   totalLimit = 256 * 1024 * 1024;
@@ -95,6 +103,15 @@ export default function Workspace() {
     alive = useRef(true),
     defsTouched = useRef(false);
   const pending = phase !== 'idle';
+  const previewPanel = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [canExpand, setCanExpand] = useState(false);
+  useEffect(() => {
+    const sync = () =>
+      setFullscreen(document.fullscreenElement === previewPanel.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
   const [theme, setTheme] = useState<'auto' | 'light' | 'dark'>('auto');
   const [preferencesReady, setPreferencesReady] = useState(false);
   useEffect(() => {
@@ -105,6 +122,7 @@ export default function Workspace() {
     } catch {}
     queueMicrotask(() => {
       setTheme(savedTheme);
+      setCanExpand(Boolean(document.fullscreenEnabled));
       setPreferencesReady(true);
     });
   }, []);
@@ -234,6 +252,13 @@ export default function Workspace() {
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
   }, [management, analysis, pending, selection]);
+  function clearResults() {
+    setAnalysis(null);
+    setError('');
+    setProgress({ percent: 0, message: '' });
+    setLogs([]);
+    setOptimized(false);
+  }
   function chooseVehicle(file?: File) {
     if (busy.current || !file) return;
     if (!file.name.toLowerCase().endsWith('.xml')) {
@@ -251,9 +276,7 @@ export default function Workspace() {
     }
     setVehicle(file);
     setPackages([]);
-    setAnalysis(null);
-    setError('');
-    setProgress({ percent: 0, message: '' });
+    clearResults();
   }
   function chooseVehicleDrop(files: File[], binsOnly = false) {
     if (busy.current || !files.length) return;
@@ -261,9 +284,7 @@ export default function Workspace() {
       const next = selectVehicleFiles(files, vehicle, packages, binsOnly);
       setVehicle(next.vehicle);
       setPackages(next.packages);
-      setAnalysis(null);
-      setError('');
-      setProgress({ percent: 0, message: '' });
+      clearResults();
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
       const messages: Record<string, string> = {
@@ -311,9 +332,7 @@ export default function Workspace() {
     const next = removeVehicleFile(vehicle, packages, binName);
     setVehicle(next.vehicle);
     setPackages(next.packages);
-    setAnalysis(null);
-    setError('');
-    setProgress({ percent: 0, message: '' });
+    clearResults();
     if (xmlInput.current) xmlInput.current.value = '';
     if (binInput.current) binInput.current.value = '';
   }
@@ -340,8 +359,7 @@ export default function Workspace() {
       return;
     }
     setDefinitions(list);
-    setAnalysis(null);
-    setError('');
+    clearResults();
     if (remember)
       try {
         await definitionsCache('save', list);
@@ -618,6 +636,8 @@ export default function Workspace() {
   const partial = analysis?.bodies.some(
     (body) => body.excludedComponents || body.flooderExcluded,
   );
+  const reduction =
+    analysis && after !== null ? analysis.current - after : null;
 
   return (
     <main className="spso-app">
@@ -630,18 +650,22 @@ export default function Workspace() {
             height={36}
             alt=""
           />
-          <strong>SPSO</strong>
+          <h1>Stormworks Physics Shape Optimizer</h1>
           <span>WEB · ALPHA</span>
         </div>
         <div className="header-actions">
           <a
             className={buttonVariants({ variant: 'outline' })}
             href={bugReportUrl(language)}
+            aria-label={t('バグ報告', 'Report a bug')}
             target="_blank"
             rel="noopener noreferrer"
-            title={t('GitHubでバグを報告（新しいタブ）', 'Report a bug on GitHub (new tab)')}
+            title={t(
+              'GitHubでバグを報告（新しいタブ）',
+              'Report a bug on GitHub (new tab)',
+            )}
           >
-            {t('バグ報告', 'Report a bug')}
+            <Bug size={15} /> <span>{t('バグ報告', 'Report a bug')}</span>
           </a>
           <span className="local-badge">
             <ShieldCheck size={16} />
@@ -676,23 +700,22 @@ export default function Workspace() {
       </header>
       <div className="workspace">
         <aside className="sidebar">
-          <div>
-            <h1>Stormworks Physics Shape Optimizer</h1>
-          </div>
           <section>
             <h2>
-              <span className="step-number">1</span>
+              <span className="step-number">
+                {vehicle ? <Check size={15} /> : 1}
+              </span>
               {t('車両ファイル', 'Vehicle file')}
             </h2>
             <div
-              className="dropzone"
+              className={vehicle ? 'dropzone attached' : 'dropzone'}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
                 chooseVehicleDrop(Array.from(e.dataTransfer.files));
               }}
             >
-              <FileUp size={27} />
+              <FileUp size={23} />
               <p>
                 {vehicle?.name ||
                   t(
@@ -708,36 +731,37 @@ export default function Workspace() {
               {packages.length > 0 && (
                 <span className="file-status">{packages.length} BIN</span>
               )}
-              <span className="muted">
-                {t(
-                  'BINは複数まとめて追加できます。',
-                  'You can add multiple BIN files together.',
-                )}
-              </span>
-              <Button
-                variant="outline"
-                onClick={() => xmlInput.current?.click()}
-                disabled={pending}
-              >
-                {t('XMLを選択', 'Choose XML')}
-              </Button>
-              {vehicle && (
+              <div className="button-row">
                 <Button
-                  variant="ghost"
+                  variant="outline"
+                  onClick={() => xmlInput.current?.click()}
                   disabled={pending}
-                  onClick={() => removeAttachment()}
                 >
-                  <X size={14} />
-                  {t('XML・BINを解除', 'Clear XML and BINs')}
+                  {t('XMLを選択', 'Choose XML')}
                 </Button>
-              )}
+                {vehicle && (
+                  <Button
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => removeAttachment()}
+                  >
+                    <X size={14} />
+                    {packages.length
+                      ? t('XML・BINを解除', 'Clear XML & BINs')
+                      : t('解除', 'Clear')}
+                  </Button>
+                )}
+              </div>
             </div>
             <input
               hidden
               ref={xmlInput}
               type="file"
               accept=".xml"
-              onChange={(e) => chooseVehicle(e.target.files?.[0])}
+              onChange={(e) => {
+                chooseVehicle(e.target.files?.[0]);
+                e.target.value = '';
+              }}
             />
             {packages.length > 0 && (
               <ul
@@ -821,16 +845,12 @@ export default function Workspace() {
           </section>
           <section>
             <h2>
-              <span className="step-number">2</span>
+              <span className="step-number">
+                {definitions.length ? <Check size={15} /> : 2}
+              </span>
               {t('ブロック定義', 'Block Definitions')}
             </h2>
-            <p className="muted">
-              {t(
-                'ゲームのインストール先にあるフォルダを選択します。',
-                'Choose the folder in your Stormworks installation.',
-              )}
-              <code>rom/data/definitions</code>
-            </p>
+            {!definitions.length && <code>rom/data/definitions</code>}
             <div className="button-row">
               <Button
                 variant="outline"
@@ -845,7 +865,7 @@ export default function Workspace() {
                 onClick={() => zipInput.current?.click()}
                 disabled={pending}
               >
-                ZIP
+                <Archive /> ZIP
               </Button>
             </div>
             <input
@@ -854,18 +874,20 @@ export default function Workspace() {
               type="file"
               multiple
               {...{ webkitdirectory: '' }}
-              onChange={(e) =>
-                void chooseDefinitions(Array.from(e.target.files || []))
-              }
+              onChange={(e) => {
+                void chooseDefinitions(Array.from(e.target.files || []));
+                e.target.value = '';
+              }}
             />
             <input
               hidden
               ref={zipInput}
               type="file"
               accept=".zip"
-              onChange={(e) =>
-                void chooseDefinitions(Array.from(e.target.files || []))
-              }
+              onChange={(e) => {
+                void chooseDefinitions(Array.from(e.target.files || []));
+                e.target.value = '';
+              }}
             />
             {definitions.length > 0 && (
               <p className="file-status">
@@ -930,11 +952,11 @@ export default function Workspace() {
           <section>
             <h2>
               <span className="step-number">3</span>
-              {t('解析する', 'Analyze')}
+              {t('探索モード', 'Search mode')}
             </h2>
             <label className="field-label">
-              {t('探索モード', 'Search mode')}
               <select
+                aria-label={t('探索モード', 'Search mode')}
                 value={mode}
                 disabled={pending}
                 onChange={(e) => setMode(e.target.value)}
@@ -950,67 +972,65 @@ export default function Workspace() {
                 </option>
               </select>
             </label>
-            <p className="muted">
-              {t(
-                'Web版はCPUワーカー1つで解析します。',
-                'The Web preview uses one analysis worker.',
-              )}
-            </p>
-            <Button
-              size="lg"
-              disabled={pending || !vehicle || !definitions.length}
-              onClick={() => void analyze()}
-            >
-              <Play />
-              {t('解析を開始', 'Start analysis')}
-            </Button>
-            {pending && (
+            {pending && phase !== 'saving' ? (
               <Button variant="destructive" size="lg" onClick={stop}>
                 <Square />
                 {t('停止', 'Stop')}
               </Button>
+            ) : (
+              <Button
+                size="lg"
+                disabled={pending || !vehicle || !definitions.length}
+                onClick={() => void analyze()}
+              >
+                <Play />
+                {t('解析を開始', 'Start analysis')}
+              </Button>
             )}
           </section>
-          <footer>
-            IrisNuiYaMa_164 ·{' '}
-            <a href={assetUrl('/LICENSE.txt')} target="_blank" rel="noreferrer">
-              GPL-3.0
-            </a>
-            <br />
-            <a href={assetUrl('/source.zip')} download="spso-web-source.zip">
-              {t('Web版ソース', 'Web source')}
-            </a>
-            <nav
-              className="community-links"
-              aria-label={t('コミュニティ', 'Community')}
-            >
-              <a
-                href="https://github.com/okamuru/stormworks-physics-shape-optimizer"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                GitHub
-              </a>
-              <a
-                href="https://discord.gg/XbacMcvGut"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {t('コミュニティDiscord', 'Community Discord')}
-              </a>
-            </nav>
-            <p className="muted">
-              {t(
-                'アクセス数・表示性能の統計をCloudflare Web Analyticsに送信します。ビークル、Definitions、解析結果は送信しません。',
-                'Usage and page performance metrics are sent to Cloudflare Web Analytics. Vehicles, Definitions, and analysis results are not sent.',
-              )}{' '}
-              <a href="https://developers.cloudflare.com/web-analytics/data-metrics/data-origin-and-collection/" target="_blank" rel="noopener noreferrer">
-                {t('詳細', 'Details')}
-              </a>
-            </p>
-            {t('非公式ツール · Web試作版', 'Unofficial tool · Web preview')}
-          </footer>
         </aside>
+        <footer className="workspace-footer">
+          IrisNuiYaMa_164 ·{' '}
+          <a href={assetUrl('/LICENSE.txt')} target="_blank" rel="noreferrer">
+            GPL-3.0
+          </a>
+          <a href={assetUrl('/source.zip')} download="spso-web-source.zip">
+            {t('Web版ソース', 'Web source')}
+          </a>
+          <nav
+            className="community-links"
+            aria-label={t('コミュニティ', 'Community')}
+          >
+            <a
+              href="https://github.com/okamuru/stormworks-physics-shape-optimizer"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub
+            </a>
+            <a
+              href="https://discord.gg/XbacMcvGut"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t('コミュニティDiscord', 'Community Discord')}
+            </a>
+          </nav>
+          <p className="muted">
+            {t(
+              'アクセス数・表示性能の統計をCloudflare Web Analyticsに送信します。ビークル、Definitions、解析結果は送信しません。',
+              'Usage and page performance metrics are sent to Cloudflare Web Analytics. Vehicles, Definitions, and analysis results are not sent.',
+            )}{' '}
+            <a
+              href="https://developers.cloudflare.com/web-analytics/data-metrics/data-origin-and-collection/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t('詳細', 'Details')}
+            </a>
+          </p>
+          {t('非公式ツール', 'Unofficial tool')}
+        </footer>
         <section className="main-panel">
           <div className="workspace-heading">
             <div>
@@ -1034,36 +1054,43 @@ export default function Workspace() {
           </div>
           <div className="metrics">
             {[
-              [
-                t('現在の予測Shape', 'Current predicted shapes'),
-                analysis?.current,
-              ],
-              [t('最適化後の予測Shape', 'Optimized predicted shapes'), after],
+              [t('現在の予測Shape', 'Shapes before'), analysis?.current],
+              [t('最適化後の予測Shape', 'Shapes after'), after],
+              [t('予測削減数', 'Predicted reduction'), reduction],
               [t('Component数', 'Components'), analysis?.components],
             ].map(([label, value], index) => (
               <div className="metric" key={index}>
                 <span>{label}</span>
                 <strong>
                   {value == null ? '—' : Number(value).toLocaleString()}
-                  {partial && index < 2 && <small> + ?</small>}
+                  {partial && index < 2 && value != null && <small> + ?</small>}
+                  {index === 2 &&
+                    reduction !== null &&
+                    !partial &&
+                    !!analysis?.current && (
+                      <small>
+                        {((100 * reduction) / analysis.current).toFixed(1)}%
+                      </small>
+                    )}
                 </strong>
               </div>
             ))}
           </div>
-          {(pending || progress.message) && (
+          {!analysis && !error && (pending || progress.message) && (
             <output className="progress-box" aria-live="polite">
               <div>
                 <span>
                   {language === 'en' && /[ぁ-龠]/.test(progress.message)
-                    ? `${phase === 'loading' ? 'Preparing local engine' : 'Analyzing vehicle'} · ${progress.percent}%`
+                    ? phase === 'idle'
+                      ? 'Stopped'
+                      : phase === 'loading'
+                        ? 'Preparing local engine'
+                        : 'Analyzing vehicle'
                     : progress.message}
                 </span>
                 <strong>{progress.percent}%</strong>
               </div>
-              <progress
-                max={100}
-                value={phase === 'saving' ? 100 : progress.percent}
-              />
+              <progress max={100} value={progress.percent} />
             </output>
           )}
           {error && (
@@ -1088,36 +1115,39 @@ export default function Workspace() {
           )}
           {analysis && (
             <p className="result-summary">
-              {after !== null
-                ? t(
-                    `予測 ${analysis.current - after} Shape削減`,
-                    `Predicted reduction: ${analysis.current - after} shapes`,
-                  )
-                : t(
-                    '一部の解析が未対応です',
-                    'Some parts could not be analyzed',
-                  )}
+              <output>
+                {t(
+                  `解析完了 · ${analysis.seconds.toFixed(1)}秒`,
+                  `Complete · ${analysis.seconds.toFixed(1)} s`,
+                )}
+                {(partial || after === null) &&
+                  t(' · 一部予測対象外', ' · Partial prediction')}
+              </output>
               <span>
-                {analysis.bodies.length} Bodies · Rust / WebAssembly
+                {analysis.bodies.length}{' '}
+                {analysis.bodies.length === 1 ? 'Body' : 'Bodies'}
                 {selection.excluded.size > 0
                   ? ` · ${selection.excluded.size} ${t('Bodyを除外', 'Bodies excluded')}`
                   : ''}
               </span>
             </p>
           )}
-          <div className="preview-panel">
+          <div className="preview-panel" ref={previewPanel}>
             <div className="preview-toolbar">
               <div className="view-tabs">
                 <button
+                  disabled={!analysis}
                   aria-pressed={!management}
                   onClick={() => {
                     setManagement(false);
                     setHovered(null);
                   }}
                 >
+                  <Box size={15} />
                   {t('3Dプレビュー', '3D preview')}
                 </button>
                 <button
+                  disabled={!analysis}
                   aria-pressed={management}
                   onClick={() => {
                     setManagement(true);
@@ -1129,22 +1159,62 @@ export default function Workspace() {
                 </button>
               </div>
               <div className="view-actions">
-                <select
+                <fieldset
+                  className="compare-toggle"
                   aria-label={t('表示する状態', 'Preview state')}
-                  disabled={!analysis}
-                  value={optimized ? 'after' : 'before'}
-                  onChange={(e) => setOptimized(e.target.value === 'after')}
                 >
-                  <option value="before">{t('現在', 'Current')}</option>
-                  <option value="after">{t('最適化後', 'Optimized')}</option>
-                </select>
+                  <button
+                    disabled={!analysis}
+                    aria-pressed={!optimized}
+                    onClick={() => setOptimized(false)}
+                  >
+                    {t('現在', 'Current')}
+                  </button>
+                  <button
+                    disabled={!analysis || after === null}
+                    aria-pressed={optimized}
+                    onClick={() => setOptimized(true)}
+                  >
+                    {t('最適化後', 'Optimized')}
+                  </button>
+                </fieldset>
                 <button
+                  disabled={!analysis}
                   title={t('視点リセット', 'Reset view')}
                   aria-label={t('視点リセット', 'Reset view')}
                   onClick={() => setResetKey((n) => n + 1)}
                 >
                   <RotateCcw size={18} />
                 </button>
+                {canExpand && (
+                  <button
+                    disabled={!analysis}
+                    aria-label={
+                      fullscreen
+                        ? t('全画面を終了', 'Exit fullscreen')
+                        : t('全画面表示', 'Fullscreen')
+                    }
+                    title={
+                      fullscreen
+                        ? t('全画面を終了', 'Exit fullscreen')
+                        : t('全画面表示', 'Fullscreen')
+                    }
+                    onClick={async () => {
+                      try {
+                        if (fullscreen) await document.exitFullscreen();
+                        else await previewPanel.current?.requestFullscreen();
+                      } catch {
+                        setCanExpand(false);
+                      }
+                    }}
+                  >
+                    {fullscreen ? (
+                      <Minimize size={18} />
+                    ) : (
+                      <Maximize size={18} />
+                    )}
+                  </button>
+                )}
               </div>
             </div>
             {analysis ? (
@@ -1211,26 +1281,40 @@ export default function Workspace() {
               </BodyPreviewLayout>
             ) : (
               <div className="empty-preview">
-                <img
-                  src={assetUrl('/spso-logo.png')}
-                  width={64}
-                  height={64}
-                  alt=""
-                />
+                <div className="preview-mark" aria-hidden="true">
+                  <Box size={44} strokeWidth={1.4} />
+                </div>
                 <p>
-                  {t(
-                    '車両XMLとDefinitionsを選んで解析すると、ここに表示されます。',
-                    'Select a vehicle XML and Definitions, then start analysis.',
-                  )}
+                  {pending
+                    ? t('解析中…', 'Analyzing…')
+                    : !vehicle
+                      ? t('車両XMLを選んでください', 'Choose a vehicle XML')
+                      : !definitions.length
+                        ? t(
+                            'ブロック定義を選んでください',
+                            'Choose your block definitions',
+                          )
+                        : t(
+                            '「解析を開始」で3Dプレビューを表示',
+                            'Start analysis to view the 3D preview',
+                          )}
                 </p>
+                {!vehicle && !pending && (
+                  <Button variant="outline" onClick={() => void analyze(true)}>
+                    <Play />
+                    {t('サンプルで試す', 'Try the sample')}
+                  </Button>
+                )}
               </div>
             )}
-            <div className="preview-hints">
-              {t(
-                '左ドラッグ：回転  ·  右ドラッグ：移動  ·  ホイール：ズーム',
-                'Left drag: rotate  ·  Right drag: pan  ·  Wheel: zoom',
-              )}
-            </div>
+            {analysis && (
+              <div className="preview-hints">
+                {t(
+                  '左ドラッグ：回転  ·  右ドラッグ：移動  ·  ホイール：ズーム',
+                  'Left drag: rotate  ·  Right drag: pan  ·  Wheel: zoom',
+                )}
+              </div>
+            )}
           </div>
           <div className="below-preview">
             <details>
@@ -1244,14 +1328,6 @@ export default function Workspace() {
                   'Load your vehicle XML and Definitions, then start analysis. Review the results and save an optimized copy.',
                 )}
               </p>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={pending}
-                onClick={() => void analyze(true)}
-              >
-                {t('サンプルで試す', 'Try the sample')}
-              </Button>
             </details>
             <BodyManagementHelp t={t} />
             <details>
