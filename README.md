@@ -60,5 +60,6 @@ Copyright (c) 2026 IrisNuiYaMa_164
 
 ## バージョン情報
 
-- バージョン: 1.2.1 Alpha
+- デスクトップ版：[V1.2.2 Alpha](https://github.com/okamuru/stormworks-physics-shape-optimizer/releases/tag/v1.2.2-alpha)
+- [Web版](https://okamuru.github.io/stormworks-physics-shape-optimizer/)：[V1.1.0 Alpha](https://github.com/okamuru/stormworks-physics-shape-optimizer/releases/tag/web-v1.1.0-alpha)
 - 作者: IrisNuiYaMa_164

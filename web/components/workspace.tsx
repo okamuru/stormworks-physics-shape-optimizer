@@ -651,7 +651,7 @@ export default function Workspace() {
             alt=""
           />
           <h1>Stormworks Physics Shape Optimizer</h1>
-          <span>WEB · ALPHA</span>
+          <span>WEB · V1.1.0 ALPHA</span>
         </div>
         <div className="header-actions">
           <a

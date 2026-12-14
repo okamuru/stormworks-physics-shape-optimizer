@@ -1,5 +1,29 @@
 # Changelog
 
+## Web V1.1.0 Alpha — 2026-12-15
+
+### 日本語
+
+- 一部の大型ビークルでPhysics Flooderの解析中に `Maximum call stack size exceeded` が発生し、解析が止まる不具合を修正しました（[報告 #1](https://github.com/okamuru/stormworks-physics-shape-optimizer/issues/1)）。
+- ファイル選択と解析設定をコンパクトにまとめ、予測削減数と削減率を追加しました。
+- 現在と最適化後の表示をワンクリックで切り替えられます。対応ブラウザでは、3Dプレビューとボディ管理を全画面で使えます。
+
+### English
+
+- Fixed a `Maximum call stack size exceeded` error that interrupted Physics Flooder analysis on some large vehicles ([issue #1](https://github.com/okamuru/stormworks-physics-shape-optimizer/issues/1)).
+- Made file selection and search settings more compact. Results now show the predicted reduction in shapes and the percentage saved.
+- Switch between the current and optimized views in one click. On supported browsers, use fullscreen for both the 3D preview and Body Management.
+
+## Desktop V1.2.2 Alpha — 2026-12-15
+
+### 日本語
+
+- Physics Flooderで大きな密閉区画を解析する際に、探索を終えた境界の情報を早く解放するようにしました。
+
+### English
+
+- Physics Flooder analysis now releases completed boundary data earlier when processing large sealed compartments.
+
 ## V1.2.1 Alpha — 2026-09-01
 
 ### 日本語

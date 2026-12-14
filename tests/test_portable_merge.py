@@ -3,7 +3,13 @@ import platform
 import random
 import unittest
 
-from swphysics.binary_oracle import DEFAULT_BINARY, Uc, BinaryPartitionOracle
+try:
+    from swphysics.binary_oracle import DEFAULT_BINARY, Uc, BinaryPartitionOracle
+except ModuleNotFoundError as error:
+    if error.name != "swphysics.binary_oracle":
+        raise
+    # The public source archive omits the optional binary comparison helper.
+    Uc = None
 from swphysics.definitions import DefinitionCatalog
 from swphysics.model import IDENTITY_MATRIX, WorldVoxel
 from swphysics.native_merge import native_backend_available

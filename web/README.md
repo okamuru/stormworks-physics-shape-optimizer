@@ -1,7 +1,7 @@
-# SPSO Web Preview
+# SPSO Web V1.1.0 Alpha
 
 Stormworks Physics Shape Optimizer — browser-local preview by IrisNuiYaMa_164.
-The desktop releases are unchanged. This is an experimental Web edition.
+[Web版を開く / Open SPSO Web](https://okamuru.github.io/stormworks-physics-shape-optimizer/) · [更新履歴 / Changelog](https://github.com/okamuru/stormworks-physics-shape-optimizer/blob/main/CHANGELOG.md)
 
 ## 使い方
 
