@@ -14,11 +14,13 @@ Stormworksの車両XMLを解析し、Physics Shapeを減らせるComponent順序
 
 1. 車両XMLを選択するか、アプリへドラッグ＆ドロップします。
 2. Definitionsが空欄なら、Stormworksの `rom/data/definitions` を選びます。
-3. 探索モードとCPUワーカーを選びます。迷った場合は「標準（高速）＋自動（推奨）」を使います。
+3. 「フィジックス削減」タブで探索モードとCPUワーカーを選びます。迷った場合は「標準（高速）＋自動（推奨）」を使います。
 4. 「解析する」を押します。
 5. 「現在」と「最適化後」の3Dプレビューを確認します。
 6. 「最適化コピーを保存…」から別名のXMLを保存します。
 7. Stormworksでコピーを読み込み、F2のPhysics表示を確認します。
+
+塗装だけを削減する場合は手順2のあとに「塗装データ削減」タブを開き、「塗装だけ削減して保存…」を押してください。物理解析は不要です。
 
 詳しい操作方法とトラブル対処は [APP_README.md](APP_README.md) を参照してください。
 
@@ -60,6 +62,6 @@ Copyright (c) 2026 IrisNuiYaMa_164
 
 ## バージョン情報
 
-- デスクトップ版：[V1.2.2 Alpha](https://github.com/okamuru/stormworks-physics-shape-optimizer/releases/tag/v1.2.2-alpha)
+- デスクトップ版：[V1.3.0 Alpha](https://github.com/okamuru/stormworks-physics-shape-optimizer/releases/tag/v1.3.0-alpha)
 - [Web版](https://okamuru.github.io/stormworks-physics-shape-optimizer/)：[V1.2.0 Alpha](https://github.com/okamuru/stormworks-physics-shape-optimizer/releases/tag/web-v1.2.0-alpha)
 - 作者: IrisNuiYaMa_164

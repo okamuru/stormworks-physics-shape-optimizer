@@ -93,6 +93,15 @@ def _parse_stormworks_definition(path: Path) -> ET.Element:
     return _parse_stormworks_definition_text(path.read_text(encoding="utf-8"))
 
 
+def component_bin_files(folder: Path) -> Tuple[Path, ...]:
+    """Match the file picker on case-sensitive filesystems, including Web MEMFS."""
+
+    return tuple(sorted(
+        path for path in folder.glob("*.[bB][iI][nN]")
+        if not path.name.startswith("._") and path.is_file()
+    ))
+
+
 def _read_component_bin(path: Path) -> Tuple[str, ET.Element]:
     """Extract the definition id and embedded XML from a vehicle-package BIN."""
 
@@ -240,9 +249,7 @@ class DefinitionCatalog:
         for package_root in self.component_package_roots:
             if not package_root.is_dir():
                 continue
-            for path in sorted(package_root.glob("*.bin")):
-                if path.name.startswith("._"):
-                    continue
+            for path in component_bin_files(package_root):
                 try:
                     definition_id, _root = _read_component_bin(path)
                 except (UnicodeDecodeError, ValueError, ET.ParseError):
@@ -272,9 +279,7 @@ class DefinitionCatalog:
         for package_root in self.component_package_roots:
             if not package_root.is_dir():
                 continue
-            for path in sorted(package_root.glob("*.bin")):
-                if path.name.startswith("._"):
-                    continue
+            for path in component_bin_files(package_root):
                 try:
                     definition_id, _root = _read_component_bin(path)
                 except (UnicodeDecodeError, ValueError, ET.ParseError):

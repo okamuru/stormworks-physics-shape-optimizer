@@ -1,4 +1,4 @@
-# Stormworks Physics Shape Optimizer V1.2.2 Alpha
+# Stormworks Physics Shape Optimizer V1.3.0 Alpha
 
 Author: **IrisNuiYaMa_164**
 
@@ -44,7 +44,9 @@ Stormworks normally stores vehicle files in these folders:
 
 The Definitions path is filled in automatically when Stormworks is installed in its usual location. If the field is empty, click `選択…` (Browse…) next to `Definitions` and select the game's `rom/data/definitions` folder.
 
-### 3. Choose the Analysis Settings
+For paint cleanup alone, switch to the **Paint Cleanup** tab now.
+
+### 3. Choose the Settings in Physics Optimization
 
 There are three search modes:
 
@@ -135,12 +137,18 @@ Make sure the selected Definitions folder belongs to your current Stormworks ins
 - Component MOD settings
 - Positions of Components without Physics
 
-Only the Component order in the optimized copy is changed.
+**Save Optimized Copy…** changes only the Component order in the copy.
+
+## Reduce paint data separately
+
+Select your XML and Definitions, open **Paint Cleanup**, then choose **Save Paint-Only Copy…**. The app shows the XML size and percentage saved. Component MOD files are copied to a folder named after the new XML file.
+
+Paint cleanup skips physics analysis and keeps block order. It simplifies paint on hidden faces within a Body and combines uniform cube colors. It uses the input XML even after analysis and respects manual Body exclusions. Removing parts later may reveal a different color underneath. To use both operations, load the first copy as the next input.
 
 ## Version Information
 
 - App: Stormworks Physics Shape Optimizer
-- Version: 1.2.2 Alpha
+- Version: 1.3.0 Alpha
 - Author: IrisNuiYaMa_164
 
 ## License and Source Code

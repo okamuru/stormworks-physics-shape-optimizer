@@ -79,6 +79,15 @@ def main() -> int:
     if Path(window.vehicle_edit.text()) != dropped_vehicle:
         raise AssertionError("dropped vehicle XML must populate the vehicle path")
 
+    window.operation_tabs.setCurrentIndex(1)
+    application.processEvents()
+    if not window.paint_button.isVisible() or window.analyze_button.isVisible():
+        raise AssertionError("paint cleanup must be independent of the physics controls")
+    if not window.grab().save(str(output / "paint-cleanup.png")):
+        raise RuntimeError("could not save paint cleanup screenshot")
+    window.operation_tabs.setCurrentIndex(0)
+    application.processEvents()
+
     if window.search_mode_selector.count() != 3:
         raise AssertionError("standard/deep/thorough search modes must be selectable")
     deep_index = window.search_mode_selector.findData("deep")

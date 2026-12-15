@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Stormworks Physics Shape Optimizer V1.2.2 Alpha is distributed under the
+Stormworks Physics Shape Optimizer V1.3.0 Alpha is distributed under the
 GNU General Public License version 3. See `LICENSE`.
 
 The release binaries include or are built with the following third-party

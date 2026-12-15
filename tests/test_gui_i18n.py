@@ -65,6 +65,57 @@ class GuiI18nTests(unittest.TestCase):
         )
         self.assertIn("最大3段階", self._search_hint(window, "deep"))
 
+    def test_paint_only_button_does_not_require_analysis(self):
+        window = self.make_window({"language": "en"})
+        window.operation_tabs.setCurrentIndex(1)
+        self.assertFalse(window.paint_button.isEnabled())
+        window.set_vehicle_path(VEHICLE)
+        window.definitions_edit.setText(str(DEFINITIONS))
+        self.assertFalse(window.optimize_button.isEnabled())
+        self.assertTrue(window.paint_button.isEnabled())
+        self.assertIn("Paint", window.paint_button.text())
+        target = Path(self.temporary_directory.name) / "output.xml"
+        with patch("swphysics.gui.QFileDialog.getSaveFileName", return_value=(str(target), "")), \
+             patch.object(window, "run_background") as background, \
+             patch.object(QMessageBox, "information") as info, \
+             patch("swphysics.gui.analyze_vehicle", side_effect=AssertionError):
+            window.paint_button.click()
+            job, done = background.call_args.args[:2]
+            done(job(lambda *_: None))
+            self.assertIn("XML size", info.call_args.args[2])
+        self.assertEqual(target.read_bytes(), VEHICLE.read_bytes())
+        self.assertIsNone(window.last_analysis)
+        self.assertIn("Unchanged", window.paint_summary.text())
+        window.vehicle_edit.setText("another.xml")
+        self.assertTrue(window.paint_summary.isHidden())
+
+    def test_switching_operations_preserves_body_exclusions_and_camera(self):
+        window = self.make_window()
+        window.set_vehicle_path(VEHICLE)
+        window.definitions_edit.setText(str(DEFINITIONS))
+        window.show_analysis(analyze_vehicle(VEHICLE, DEFINITIONS, search_mode="standard"))
+        window.body_selector.setCurrentIndex(window.body_selector.findData(0))
+        window.optimized_radio.setChecked(True)
+        window.manual_body_exclusion.setChecked(True)
+        window.body_mode_button.setChecked(True)
+        window.viewer.set_view_angles(19.0, -11.0)
+        camera = window.viewer.camera_state()
+        analysis = window.last_analysis
+        window.operation_tabs.setCurrentIndex(1)
+        self.assertTrue(window.tabs.isHidden())
+        self.assertFalse(window.paint_group.isHidden())
+        self.assertIn("1件", window.paint_excluded.text())
+        window.set_busy(True, "塗装データを削減中…")
+        self.assertFalse(window.operation_tabs.isEnabled())
+        window.set_busy(False, "完了")
+        window.operation_tabs.setCurrentIndex(0)
+        self.application.processEvents()
+        self.assertEqual(camera, window.viewer.camera_state())
+        self.assertIs(analysis, window.last_analysis)
+        self.assertTrue(window.body_mode_button.isChecked())
+        self.assertTrue(window.optimized_radio.isChecked())
+        self.assertEqual({0}, window._manual_excluded_body_ids())
+
     def test_saved_english_language_is_applied_at_startup(self):
         window = self.make_window(
             {

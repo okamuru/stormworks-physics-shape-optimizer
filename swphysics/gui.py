@@ -62,6 +62,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStatusBar,
+    QTabBar,
     QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -82,6 +83,7 @@ from .app_service import (
 )
 from .platform_paths import find_definition_directory, load_config, save_config, vehicle_directory
 from .native_merge import native_backend_status
+from .paint import PaintOutput, save_paint_copy
 from .physics_viewer import PhysicsShapeViewer
 from .viewer import BodyRenderGroup
 
@@ -125,7 +127,13 @@ _TEXT = {
         "vehicle_placeholder": "Stormworks車両XMLを選択、またはここへドロップ",
         "not_analyzed": "未解析",
         "initial_status": "車両XMLを選んで解析してください",
-        "subtitle": "全physics shapeとPhysics Flooderを解析し、元XMLを残したままShape数を減らします",
+        "subtitle": "元のXMLを残し、フィジックスまたは塗装データを削減したコピーを保存します。",
+        "physics_tab": "フィジックス削減",
+        "paint_heading": "塗装だけを整理したコピーを作成",
+        "paint_excluded": "手動で除外したBody（{count}件）の塗装は保持します。",
+        "paint_warning": "後からブロックを外すと、隠れていた面の色が変わる場合があります。",
+        "paint_ready": "物理解析をせずに、選択したXMLからコピーを保存できます。",
+        "paint_unchanged": "変更なし（0 B）",
         "language": "言語",
         "author": "Author: {author}",
         "files": "ファイル",
@@ -134,6 +142,11 @@ _TEXT = {
         "select": "選択…",
         "analysis_settings": "解析設定",
         "search_mode": "探索モード",
+        "paint_copy": "塗装だけ削減して保存…",
+        "paint_group": "塗装データ削減",
+        "paint_inputs": "車両XMLとDefinitionsフォルダを選択してください。",
+        "paint_hint": "同じBody内で隠れた面の塗装を省き、単色の立方体の色指定をまとめます。ブロックの順序は変わりません。",
+        "paint_result": "塗装データを整理したコピーを保存しました。\nXML容量　{before:,} → {after:,} B\n削減量　{saved:,} B（{percent:.2f}%）\n{path}",
         "cpu_workers": "CPUワーカー",
         "analyze": "解析する",
         "save_optimized": "最適化コピーを保存…",
@@ -280,7 +293,13 @@ _TEXT = {
         "vehicle_placeholder": "Select a Stormworks vehicle XML or drop it here",
         "not_analyzed": "Not analyzed",
         "initial_status": "Select a vehicle XML to begin analysis",
-        "subtitle": "Analyze all physics shapes and Physics Flooders, then reduce Shapes while preserving the original XML",
+        "subtitle": "Reduce Physics Shapes or paint data and save a copy of the original XML.",
+        "physics_tab": "Physics Optimization",
+        "paint_heading": "Create a paint-only copy",
+        "paint_excluded": "Paint is preserved on manually excluded Bodies ({count}).",
+        "paint_warning": "Removing blocks later may reveal a different color on previously hidden faces.",
+        "paint_ready": "Save a copy from the selected XML without running physics analysis.",
+        "paint_unchanged": "Unchanged (0 B)",
         "language": "Language",
         "author": "Author: {author}",
         "files": "Files",
@@ -289,6 +308,11 @@ _TEXT = {
         "select": "Browse…",
         "analysis_settings": "Analysis Settings",
         "search_mode": "Search Mode",
+        "paint_copy": "Save Paint-Only Copy…",
+        "paint_group": "Paint Cleanup",
+        "paint_inputs": "Select a vehicle XML and a Definitions folder.",
+        "paint_hint": "Remove hidden paint within each Body and combine uniform cube colors. Block order stays the same.",
+        "paint_result": "Saved a copy with reduced paint data.\nXML size  {before:,} → {after:,} B\nSaved  {saved:,} B ({percent:.2f}%)\n{path}",
         "cpu_workers": "CPU Workers",
         "analyze": "Analyze",
         "save_optimized": "Save Optimized Copy…",
@@ -435,6 +459,9 @@ _TEXT = {
 
 
 _RUNTIME_EXACT_EN = {
+    "塗装データを削減中…": "Reducing paint data…",
+    "塗装データのコピーを保存中…": "Saving the reduced paint copy…",
+    "塗装データのコピーを保存しました": "Reduced paint copy saved",
     "車両XMLを選んで解析してください": "Select a vehicle XML to begin analysis",
     "解析を開始しています…": "Starting analysis…",
     "処理中は車両XMLを変更できません": "The vehicle XML cannot be changed while a job is running",
@@ -618,6 +645,22 @@ class Worker(QRunnable):
         self.signals.finished.emit(result)
 
 
+class OperationTabs(QTabBar):
+    """Keep the badge beside the label even as the two tabs expand."""
+
+    def tabLayoutChange(self) -> None:
+        super().tabLayoutChange()
+        if self.count() < 2:
+            return
+        badge = self.tabButton(1, QTabBar.RightSide)
+        if badge is None:
+            return
+        rect = self.tabRect(1)
+        width = self.fontMetrics().horizontalAdvance(self.tabText(1))
+        badge.move(rect.center().x() + (width - badge.width()) // 2 + 17,
+                   rect.center().y() - badge.height() // 2)
+
+
 class OptimizerWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -634,6 +677,9 @@ class OptimizerWindow(QMainWindow):
         self._active_cancellable = False
         self.last_analysis: Optional[VehicleAnalysis] = None
         self.last_output: Optional[OptimizationOutput] = None
+        self.last_paint: Optional[PaintOutput] = None
+        self._paint_exclusions: set[int] = set()
+        self._physics_status: Optional[str] = None
         self.last_error_trace: Optional[str] = None
         self._fit_next_preview = True
         self._fit_body_ids: Optional[set[int]] = None
@@ -714,6 +760,8 @@ class OptimizerWindow(QMainWindow):
         self.setStatusBar(self.status)
 
         self._build_ui()
+        self.vehicle_edit.textChanged.connect(self._clear_paint_result)
+        self.definitions_edit.textChanged.connect(self._clear_paint_result)
         self.vehicle_edit.textEdited.connect(self.analysis_input_edited)
         self.definitions_edit.textEdited.connect(self.analysis_input_edited)
         self.language_selector.currentIndexChanged.connect(self.language_changed)
@@ -773,6 +821,21 @@ class OptimizerWindow(QMainWindow):
         file_grid.addWidget(self.choose_definitions_button, 1, 2)
         layout.addWidget(self.files_group)
 
+        self.operation_tabs = OperationTabs()
+        self.operation_tabs.setFixedHeight(44)
+        self.operation_tabs.setObjectName("operations")
+        self.operation_tabs.setDrawBase(False)
+        self.operation_tabs.setExpanding(True)
+        self.operation_tabs.addTab("")
+        self.operation_tabs.addTab("")
+        badge = QLabel("New")
+        badge.setObjectName("paintBadge")
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setAttribute(Qt.WA_TransparentForMouseEvents)
+        badge.setFixedSize(44, 20)
+        self.operation_tabs.setTabButton(1, QTabBar.RightSide, badge)
+        layout.addWidget(self.operation_tabs)
+
         self.search_settings_group = QGroupBox()
         search_layout = QGridLayout(self.search_settings_group)
         self.search_mode_label = QLabel()
@@ -787,7 +850,9 @@ class OptimizerWindow(QMainWindow):
         search_layout.addWidget(self.search_hint, 1, 0, 1, 5)
         layout.addWidget(self.search_settings_group)
 
-        actions = QHBoxLayout()
+        self.physics_actions = QWidget()
+        actions = QHBoxLayout(self.physics_actions)
+        actions.setContentsMargins(0, 0, 0, 0)
         self.analyze_button = QPushButton()
         self.analyze_button.setObjectName("primaryButton")
         self.analyze_button.clicked.connect(self.start_analysis)
@@ -801,7 +866,47 @@ class OptimizerWindow(QMainWindow):
         actions.addWidget(self.optimize_button)
         actions.addWidget(self.open_folder_button)
         actions.addStretch(1)
-        layout.addLayout(actions)
+        layout.addWidget(self.physics_actions)
+
+        self.paint_group = QFrame()
+        self.paint_group.setObjectName("paintPanel")
+        paint_layout = QVBoxLayout(self.paint_group)
+        paint_layout.setContentsMargins(24, 24, 24, 22)
+        paint_layout.setSpacing(14)
+        self.paint_heading = QLabel()
+        self.paint_heading.setObjectName("paintHeading")
+        self.paint_note = QLabel()
+        self.paint_note.setWordWrap(True)
+        self.paint_excluded = QLabel()
+        self.paint_excluded.setObjectName("paintExcluded")
+        self.paint_files = QLabel()
+        self.paint_files.setObjectName("paintFiles")
+        self.paint_files.setTextFormat(Qt.PlainText)
+        self.paint_files.setAlignment(Qt.AlignCenter)
+        self.paint_files.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.paint_files.setWordWrap(True)
+        paint_layout.addWidget(self.paint_heading)
+        paint_layout.addWidget(self.paint_note)
+        paint_layout.addWidget(self.paint_excluded)
+        paint_layout.addWidget(self.paint_files)
+        paint_actions = QHBoxLayout()
+        self.paint_ready = QLabel()
+        self.paint_ready.setWordWrap(True)
+        paint_actions.addWidget(self.paint_ready, 1)
+        self.paint_button = QPushButton()
+        self.paint_button.setObjectName("paintSave")
+        self.paint_button.clicked.connect(self.save_paint_only)
+        paint_actions.addWidget(self.paint_button)
+        paint_layout.addLayout(paint_actions)
+        self.paint_warning = QLabel()
+        self.paint_warning.setObjectName("subtitle")
+        self.paint_warning.setWordWrap(True)
+        paint_layout.addWidget(self.paint_warning)
+        self.paint_summary = QLabel()
+        self.paint_summary.setObjectName("paintSummary")
+        self.paint_summary.setAlignment(Qt.AlignCenter)
+        paint_layout.addWidget(self.paint_summary)
+        layout.addWidget(self.paint_group)
 
         self.progress_widget = QWidget()
         progress_layout = QHBoxLayout(self.progress_widget)
@@ -929,6 +1034,55 @@ class OptimizerWindow(QMainWindow):
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.tabs.addTab(self.details, "")
+        self.paint_spacer = QWidget()
+        layout.addWidget(self.paint_spacer, 1)
+        self.operation_tabs.currentChanged.connect(self._switch_operation)
+        self._switch_operation(0)
+
+    def _switch_operation(self, index: int) -> None:
+        paint = index == 1
+        if paint:
+            self._physics_status = self._raw_status_message
+        elif self._physics_status is not None:
+            self._raw_status_message = self._physics_status
+            self._physics_status = None
+        for widget in (self.search_settings_group, self.physics_actions, self.results_group, self.tabs):
+            widget.setVisible(not paint)
+        self.paint_group.setVisible(paint)
+        self.paint_spacer.setVisible(paint)
+        if paint:
+            self._refresh_paint()
+        self.page_scroll.verticalScrollBar().setValue(0)
+        self._refresh_status()
+
+    def _clear_paint_result(self) -> None:
+        self.last_paint = None
+        if self._physics_status is not None:
+            self._physics_status = _TEXT[DEFAULT_LANGUAGE]["initial_status"]
+        self._refresh_paint()
+        self._refresh_status()
+
+    def _refresh_paint(self) -> None:
+        source = Path(self.vehicle_edit.text().strip())
+        excluded = self._manual_excluded_body_ids()
+        self.paint_excluded.setVisible(bool(excluded))
+        self.paint_excluded.setText(self._t("paint_excluded", count=len(excluded)))
+        result = self.last_paint if self._paint_exclusions == excluded else None
+        name = source.name or "Vehicle.xml"
+        target = result.path.name if result else Path(name).stem + "_paint.xml"
+        self.paint_files.setText(f"{name}     →     {target}")
+        self.paint_files.setToolTip(str(result.path) if result else "")
+        self.paint_summary.setVisible(result is not None)
+        if result:
+            before = result.stats.input_bytes
+            saved = result.stats.saved_bytes
+            delta = f"−{saved:,} B ({100 * saved / before:.2f}%)" if saved else self._t("paint_unchanged")
+            self.paint_summary.setText(f"{before:,} B   →   {before - saved:,} B       {delta}")
+        else:
+            self.paint_summary.clear()
+        ready = bool(self.vehicle_edit.text().strip() and self.definitions_edit.text().strip())
+        self.paint_ready.setText(self._t("paint_ready" if ready else "paint_inputs"))
+        self.paint_button.setEnabled(ready and not self.busy)
 
     def _build_body_management_panel(self) -> QWidget:
         panel = QFrame()
@@ -1187,6 +1341,8 @@ class OptimizerWindow(QMainWindow):
             self._body_shortcuts.append(shortcut)
 
     def _run_body_shortcut(self, callback: Callable[[], None]) -> None:
+        if self.operation_tabs.currentIndex() != 0 or self.busy:
+            return
         if not self.body_mode_button.isChecked() or self.last_analysis is None:
             return
         focus = QApplication.focusWidget()
@@ -2251,8 +2407,17 @@ class OptimizerWindow(QMainWindow):
         return translate_runtime_message(message, self.language)
 
     def _show_status(self, message: str) -> None:
+        if self._physics_status is not None and message == "車両XMLを読み込みました。解析待ちです":
+            self._physics_status = message
         self._raw_status_message = message
-        self.status.showMessage(self._runtime_text(message))
+        self._refresh_status()
+
+    def _refresh_status(self) -> None:
+        if self.operation_tabs.currentIndex() == 1 and not self.busy:
+            self.status.showMessage(self._runtime_text("塗装データのコピーを保存しました")
+                                    if not self.paint_summary.isHidden() else "")
+        else:
+            self.status.showMessage(self._runtime_text(self._raw_status_message))
 
     def _set_progress_message(self, message: str) -> None:
         self._raw_progress_message = message
@@ -2314,6 +2479,14 @@ class OptimizerWindow(QMainWindow):
         self.choose_definitions_button.setText(self._t("select"))
         self.search_settings_group.setTitle(self._t("analysis_settings"))
         self.search_mode_label.setText(self._t("search_mode"))
+        self.paint_button.setText(self._t("paint_copy"))
+        self.paint_button.setToolTip(self._t("paint_hint"))
+        self.operation_tabs.setTabText(0, self._t("physics_tab"))
+        self.operation_tabs.setTabText(1, self._t("paint_group"))
+        self.paint_heading.setText(self._t("paint_heading"))
+        self.paint_warning.setText(self._t("paint_warning"))
+        self.paint_note.setText(self._t("paint_hint"))
+        self._refresh_paint()
         self.cpu_workers_label.setText(self._t("cpu_workers"))
         self._rebuild_search_selectors()
         self.update_search_hint()
@@ -2363,7 +2536,7 @@ class OptimizerWindow(QMainWindow):
         self.details.setPlaceholderText(self._t("details_placeholder"))
         self.viewer.set_empty_message(self._t("empty_preview"))
         self._set_progress_message(self._raw_progress_message)
-        self.status.showMessage(self._runtime_text(self._raw_status_message))
+        self._refresh_status()
 
         if self.last_analysis is not None:
             self._render_analysis(self.last_analysis, preserve_selection=True)
@@ -2601,6 +2774,8 @@ class OptimizerWindow(QMainWindow):
         self.choose_vehicle_button.setEnabled(not value)
         self.choose_definitions_button.setEnabled(not value)
         self.search_mode_selector.setEnabled(not value)
+        self.operation_tabs.setEnabled(not value)
+        self._refresh_paint()
         self.worker_selector.setEnabled(not value)
         self.optimize_button.setEnabled(
             not value and self.last_analysis is not None and self.last_analysis.can_optimize
@@ -2623,7 +2798,8 @@ class OptimizerWindow(QMainWindow):
     ) -> None:
         if self.busy:
             return
-        self.last_error_trace = None
+        if done != self.show_paint_copy:
+            self.last_error_trace = None
         self._active_cancellable = cancellable
         self.set_busy(True, message)
         self.progress_widget.setVisible(reports_progress)
@@ -2633,6 +2809,7 @@ class OptimizerWindow(QMainWindow):
         worker = Worker(job, reports_progress=reports_progress)
         self._active_worker = worker
         self._active_done = done
+        self.stop_button.setVisible(done != self.show_paint_copy)
         worker.signals.finished.connect(self.job_finished)
         worker.signals.failed.connect(self.job_failed)
         worker.signals.progress.connect(self.job_progress)
@@ -2674,12 +2851,14 @@ class OptimizerWindow(QMainWindow):
 
     @Slot(str)
     def job_failed(self, trace: str) -> None:
+        painting = self._active_done == self.show_paint_copy
         self._active_worker = None
         self._active_done = None
         self._active_cancellable = False
         self.set_busy(False, "エラー")
-        self.last_error_trace = trace
-        self._render_error_trace(trace)
+        if not painting:
+            self.last_error_trace = trace
+            self._render_error_trace(trace)
         final_line = trace.strip().splitlines()[-1] if trace.strip() else "Unknown error"
         QMessageBox.critical(self, APP_NAME, self._runtime_text(final_line))
 
@@ -3101,6 +3280,51 @@ class OptimizerWindow(QMainWindow):
             )
         )
 
+    def save_paint_only(self) -> None:
+        if self.busy:
+            return
+        source = Path(self.vehicle_edit.text().strip())
+        definitions = Path(self.definitions_edit.text().strip())
+        if not source.is_file() or not (definitions / "01_block.xml").is_file():
+            QMessageBox.warning(self, APP_NAME, self._t("paint_inputs"))
+            return
+        selected, _ = QFileDialog.getSaveFileName(
+            self, self._t("paint_copy"), str(source.with_name(source.stem + "_paint.xml")),
+            self._t("save_vehicle_filter"),
+        )
+        if not selected:
+            return
+        output = Path(selected)
+        if not output.suffix:
+            output = output.with_suffix(".xml")
+            if output.exists():
+                QMessageBox.warning(self, APP_NAME, self._runtime_text(f"出力先は既に存在します: {output}"))
+                return
+        analysis = self.last_analysis
+        excluded = self._manual_excluded_body_ids()
+        self.last_paint = None
+        self._paint_exclusions = excluded
+        self.run_background(
+            lambda report: save_paint_copy(
+                source, output, definitions, excluded_bodies=excluded,
+                source_sha256=analysis.source_sha256 if analysis else "",
+                force=output.exists(), progress_callback=report,
+            ),
+            self.show_paint_copy, "塗装データを削減中…", reports_progress=True,
+        )
+
+    def show_paint_copy(self, result: PaintOutput) -> None:
+        self.last_paint = result
+        self._refresh_paint()
+        stats = result.stats
+        message = self._t(
+            "paint_result", before=stats.input_bytes, after=stats.input_bytes - stats.saved_bytes,
+            saved=stats.saved_bytes, percent=100 * stats.saved_bytes / stats.input_bytes,
+            path=result.path,
+        )
+        self._show_status("塗装データのコピーを保存しました")
+        QMessageBox.information(self, APP_NAME, message)
+
     def choose_output_and_optimize(self) -> None:
         analysis = self.last_analysis
         if analysis is None or not analysis.can_optimize:
@@ -3243,6 +3467,22 @@ def apply_style(application: QApplication) -> None:
         QPushButton:checked { background: #EDE9FE; color: #53389E; border-color: #7F56D9; font-weight: 600; }
         QPushButton#primaryButton { background: #6941C6; color: white; border: 1px solid #6941C6; font-weight: 600; }
         QPushButton#primaryButton:hover { background: #7F56D9; }
+        QPushButton#primaryButton:disabled { background: #EAECF0; color: #667085; border-color: #D0D5DD; }
+        QTabBar#operations::tab { background: #F8FAFC; padding: 10px 18px; font-size: 15px; font-weight: 650; border-bottom: 3px solid #DFE6EF; }
+        QTabBar#operations::tab:first { color: #633CCC; }
+        QTabBar#operations::tab:last { color: #06776C; }
+        QTabBar#operations::tab:first:selected { background: #ECE9FC; border-color: #6941C6; }
+        QTabBar#operations::tab:last:selected { background: #E2F5F0; border-color: #00796F; }
+        QLabel#paintBadge { background: #00796F; color: white; border-radius: 10px; font-size: 11px; font-weight: 700; }
+        QFrame#paintPanel { background: #F0FAF8; border: 1px solid #B4DDD6; border-radius: 12px; }
+        QFrame#paintPanel QLabel { background: transparent; color: #475467; }
+        QFrame#paintPanel QLabel#paintHeading { font-size: 20px; font-weight: 700; color: #101828; }
+        QFrame#paintPanel QLabel#paintFiles { background: white; color: #06776C; border: 1px solid #D0DAD9; border-radius: 9px; padding: 18px; font-weight: 600; }
+        QFrame#paintPanel QLabel#paintExcluded, QFrame#paintPanel QLabel#paintSummary { color: #06776C; font-weight: 600; }
+        QFrame#paintPanel QLabel#paintSummary { font-size: 16px; padding: 10px; background: #DDF3EE; border-radius: 8px; }
+        QPushButton#paintSave { background: #00796F; color: white; border: none; padding: 10px 18px; font-weight: 600; }
+        QPushButton#paintSave:hover { background: #04665E; }
+        QPushButton#paintSave:disabled { background: #D2EDE7; color: #456C68; }
         QPushButton:disabled { background: #EAECF0; color: #98A2B3; border-color: #D0D5DD; }
         QLineEdit, QComboBox, QPlainTextEdit, QTreeWidget { background: #FFFFFF; border: 1px solid #D0D5DD; border-radius: 5px; padding: 6px; selection-background-color: #7F56D9; }
         QProgressBar { background: #EAECF0; border: 1px solid #D0D5DD; border-radius: 6px; text-align: center; min-height: 18px; }

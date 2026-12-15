@@ -1,4 +1,4 @@
-# Stormworks Physics Shape Optimizer V1.2.2 Alpha
+# Stormworks Physics Shape Optimizer V1.3.0 Alpha
 
 Author: **IrisNuiYaMa_164**
 
@@ -44,7 +44,9 @@ Windowsの警告が出た場合は、配布元とファイル名を確認して�
 
 Stormworksが通常の場所にインストールされていれば自動で入力されます。空欄の場合は「Definitions」の「選択…」から、Stormworks内の `rom/data/definitions` フォルダを選んでください。
 
-### 3. 解析設定を選ぶ
+塗装だけを整理したい場合は、ここで「塗装データ削減」タブに切り替えてください。
+
+### 3. 「フィジックス削減」で解析設定を選ぶ
 
 探索モードは次の3種類です。
 
@@ -135,12 +137,21 @@ Stormworksのインストール先から `rom/data/definitions` を手動で選�
 - Component MODの設定
 - Physicsを持たないComponentの位置
 
-変更するのは、最適化コピー内のComponent順序だけです。
+「最適化コピーを保存…」ではコピー内のComponent順序だけを変更します。
+
+## 塗装だけを削減する
+
+車両XMLとDefinitionsを選び、「塗装データ削減」タブで「塗装だけ削減して保存…」を押します。物理解析は不要です。
+保存後にXMLの容量と削減率を確認できます。Component MODのBINはコピーと同名のフォルダに保存します。
+ブロック順を保ったまま、同じBody内で隠れた面の塗装や単色の立方体の色指定を整理します。
+解析後に使う場合も入力したXMLが対象です。手動で除外したBodyは変更しません。
+後から部品を外すと隠れていた面の色が変わる場合があります。
+両方の処理を使うときは、片方のコピーを次の入力に選んでください。
 
 ## バージョン情報
 
 - アプリ: Stormworks Physics Shape Optimizer
-- バージョン: 1.2.2 Alpha
+- バージョン: 1.3.0 Alpha
 - 作者: IrisNuiYaMa_164
 
 ## ライセンスとソースコード

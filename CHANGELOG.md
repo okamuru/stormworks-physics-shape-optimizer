@@ -1,5 +1,19 @@
 # Changelog
 
+## Desktop V1.3.0 Alpha — 2026-12-16
+
+### 日本語
+
+- 「塗装データ削減」タブを追加しました。物理解析をせずに、同じBody内で隠れた面の塗装と単色の立方体の色指定を整理したコピーを保存できます。
+- ブロックの順序と、ボディ管理で手動で除外したBodyの塗装はそのまま残ります。保存後にXMLの容量と削減率を確認できます。
+- 「フィジックス削減」と「塗装データ削減」を切り替えても、解析結果とプレビューの視点を保持します。
+
+### English
+
+- The new **Paint Cleanup** tab removes redundant paint from hidden faces within the same Body and combines uniform cube colors. You can save a copy without running physics analysis.
+- Paint cleanup preserves block order and the paint on manually excluded Bodies. After saving, you can see the XML size and percentage saved.
+- Switching between **Physics Optimization** and **Paint Cleanup** preserves your analysis and camera view.
+
 ## Web V1.2.0 Alpha — 2026-12-16
 
 ### 日本語
