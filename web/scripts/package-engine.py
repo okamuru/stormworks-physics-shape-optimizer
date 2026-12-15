@@ -12,6 +12,7 @@ REPO = WEB.parent
 MODULES = ('__init__', 'app_service', 'component_package', 'definitions', 'exact_optimizer',
            'flood_fill', 'flood_surface_observations', 'geometry', 'model', 'native_inputs',
            'native_merge', 'non_cube_data', 'optimizer', 'partition', 'physics_support',
+           'paint', 'paint_affine', 'paint_mods', 'paint_surfaces',
            'portable_merge', 'rotations', 'runtime_f2', 'source_preserving_xml',
            'surface_flood_fill', 'surface_graph', 'surface_model', 'vehicle', 'viewer')
 SOURCES = ['swphysics/' + name + '.py' for name in MODULES] + [
@@ -19,8 +20,14 @@ SOURCES = ['swphysics/' + name + '.py' for name in MODULES] + [
     'analysis/surface_resolution_build_24749959.json', 'LICENSE',
     'LICENSES/MIT.txt', 'LICENSES/APACHE-2.0.txt', 'LICENSES/RUST-COPYRIGHT.html']
 cached = WEB / 'engine-source'
-if (REPO / 'swphysics').is_dir() and not os.environ.get('SPSO_USE_CACHED_ENGINE'):
-    for name in SOURCES + ['native_core/src/lib.rs', 'native_core/Cargo.toml', 'native_core/Cargo.lock']:
+# Web and desktop may ship separately. Never mix an incomplete desktop tree
+# with the known-good Web sources or their matching WebAssembly module.
+shared = SOURCES + ['native_core/src/lib.rs', 'native_core/Cargo.toml', 'native_core/Cargo.lock']
+use_shared = not os.environ.get('SPSO_USE_CACHED_ENGINE') and all(
+    (REPO / name).is_file() for name in shared
+)
+if use_shared:
+    for name in shared:
         destination = cached / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / name, destination)
@@ -34,7 +41,7 @@ with zipfile.ZipFile(runtime / 'spso-engine.zip', 'w', zipfile.ZIP_DEFLATED) as 
         archive.write(WEB / 'engine' / name, name)
 
 artifact = REPO / 'native_core/target/wasm32-unknown-unknown/release/swphysics_native.wasm'
-if artifact.is_file() and not os.environ.get('SPSO_USE_CACHED_ENGINE'):
+if use_shared and artifact.is_file():
     shutil.copy2(artifact, runtime / 'swphysics_native.wasm')
 if not (runtime / 'swphysics_native.wasm').is_file():
     raise SystemExit('Build the Rust wasm32-unknown-unknown target before packaging.')

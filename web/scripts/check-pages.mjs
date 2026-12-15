@@ -7,6 +7,10 @@ const base = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 assert(html.includes('<title>SPSO</title>'));
 assert(html.includes('Stormworks Physics Shape Optimizer</h1>'));
+for (const id of ['physics', 'paint']) {
+  assert(html.includes(`aria-controls="${id}-panel"`));
+  assert(html.includes(`aria-labelledby="${id}-tab"`));
+}
 for (const match of html.matchAll(/(?:src|href)="(\/[^"\s]+)"/g)) {
   const url = match[1];
   assert(url.startsWith(`${base}/`), `Asset outside deployment path: ${url}`);

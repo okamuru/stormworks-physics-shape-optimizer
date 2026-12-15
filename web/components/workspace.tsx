@@ -35,6 +35,10 @@ import {
   type Analysis,
 } from '@/lib/engine-client';
 import {
+  Paintbrush,
+  Boxes,
+  ArrowRight,
+  FileCheck2,
   FolderOpen,
   Archive,
   Box,
@@ -68,13 +72,25 @@ export default function Workspace() {
     [packages, setPackages] = useState<File[]>([]);
   const [definitions, setDefinitions] = useState<File[]>([]),
     [remember, setRemember] = useState(false);
+  const [paintTab, setPaintTab] = useState(false);
   const [mode, setMode] = useState('standard');
-  const [phase, setPhase] = useState<'idle' | 'loading' | 'running' | 'saving'>(
-    'idle',
-  );
+  const [paintResult, setPaintResult] = useState<
+    | {
+        saved: number;
+        input: number;
+        excluded: number[];
+      }
+    | undefined
+  >(undefined);
+  const [phase, setPhase] = useState<
+    'idle' | 'loading' | 'running' | 'saving' | 'painting'
+  >('idle');
   const [progress, setProgress] = useState({ percent: 0, message: '' });
   const [analysis, setAnalysis] = useState<Analysis | null>(null),
     [error, setError] = useState('');
+  const [physicsError, setPhysicsError] = useState('');
+  const [paintError, setPaintError] = useState('');
+  const visibleError = error || (paintTab ? paintError : physicsError);
   const [logs, setLogs] = useState<string[]>([]);
   const [optimized, setOptimized] = useState(false),
     [management, setManagement] = useState(false);
@@ -191,7 +207,7 @@ export default function Workspace() {
     } catch {}
   }, [language, preferencesReady]);
   useEffect(() => {
-    if (!management || !analysis || pending) return;
+    if (paintTab || !management || !analysis || pending) return;
     const listener = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey,
         key = event.key.toLowerCase();
@@ -251,8 +267,11 @@ export default function Workspace() {
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [management, analysis, pending, selection]);
+  }, [paintTab, management, analysis, pending, selection]);
   function clearResults() {
+    setPaintResult(undefined);
+    setPaintError('');
+    setPhysicsError('');
     setAnalysis(null);
     setError('');
     setProgress({ percent: 0, message: '' });
@@ -372,6 +391,40 @@ export default function Workspace() {
         );
       }
   }
+  async function prepareVehicle(
+    engine: EngineClient,
+    ticket: number,
+    demo = false,
+  ) {
+    if (!demo) {
+      setProgress({
+        percent: 0,
+        message: t(
+          'Definitionsを端末内へ読み込み中…',
+          'Reading local Definitions…',
+        ),
+      });
+      const files = await fileData(definitions);
+      if (ticket !== generation.current.value) return null;
+      const payload =
+        files.length === 1 && /\.zip$/i.test(files[0].name)
+          ? { archive: files[0].data }
+          : { files };
+      await engine.request(
+        'definitions',
+        payload,
+        files.map((file) => file.data),
+      );
+    }
+    const source = demo ? null : await vehicle!.arrayBuffer(),
+      bin = demo ? [] : await fileData(packages);
+    if (ticket !== generation.current.value) return null;
+    return {
+      source,
+      bin,
+      transfer: source ? [source, ...bin.map((file) => file.data)] : [],
+    };
+  }
   async function analyze(demo = false) {
     if (busy.current) throw new Error('BUSY');
     if (!demo && (!vehicle || !definitions.length)) {
@@ -385,7 +438,10 @@ export default function Workspace() {
     }
     busy.current = true;
     const ticket = ++generation.current.value;
+    setPaintTab(false);
     setPhase('loading');
+    if (demo) setPaintResult(undefined);
+    setPhysicsError('');
     setError('');
     setAnalysis(null);
     setLogs([]);
@@ -400,34 +456,14 @@ export default function Workspace() {
     try {
       await engine.request('init');
       if (ticket !== generation.current.value) return;
-      if (!demo) {
-        setProgress({
-          percent: 0,
-          message: t(
-            'Definitionsを端末内へ読み込み中…',
-            'Reading local Definitions…',
-          ),
-        });
-        const files = await fileData(definitions);
-        if (ticket !== generation.current.value) return;
-        const payload =
-          files.length === 1 && /\.zip$/i.test(files[0].name)
-            ? { archive: files[0].data }
-            : { files };
-        await engine.request(
-          'definitions',
-          payload,
-          files.map((file) => file.data),
-        );
-      }
-      const source = demo ? null : await vehicle!.arrayBuffer(),
-        bin = demo ? [] : await fileData(packages);
-      if (ticket !== generation.current.value) return;
+      const input = await prepareVehicle(engine, ticket, demo);
+      if (!input) return;
+      const { source, bin, transfer } = input;
       setPhase('running');
       const result = await engine.request<Analysis>(
         'analyze',
         { demo, name: vehicle?.name, data: source, packages: bin, mode },
-        source ? [source, ...bin.map((file) => file.data)] : [],
+        transfer,
       );
       if (ticket !== generation.current.value) return;
       setAnalysis(result);
@@ -450,7 +486,7 @@ export default function Workspace() {
       };
     } catch (err) {
       if (ticket !== generation.current.value) return;
-      setError(String((err as Error).message));
+      setPhysicsError(String((err as Error).message));
       engine.stop();
       client.current = null;
     } finally {
@@ -466,6 +502,7 @@ export default function Workspace() {
     client.current = null;
     busy.current = false;
     setPhase('idle');
+    setPhysicsError('');
     setAnalysis(null);
     setError('');
     setProgress({
@@ -476,17 +513,53 @@ export default function Workspace() {
       ),
     });
   }
-  async function save() {
-    if (busy.current || !analysis?.canOptimize) return;
+  async function save(paintOnly = false) {
+    if (busy.current) return;
+    if (
+      paintOnly
+        ? !analysis && (!vehicle || !definitions.length)
+        : !analysis?.canOptimize
+    )
+      return;
     busy.current = true;
-    setPhase('saving');
+    setPhase(paintOnly ? 'painting' : 'saving');
+    const setSaveError = paintOnly ? setPaintError : setPhysicsError;
+    setSaveError('');
+    if (paintOnly) setPaintResult(undefined);
     setError('');
     const ticket = generation.current.value;
+    const engine = getClient();
+    type Copy = { name: string; data: Uint8Array };
     try {
-      const output = await getClient().request<{
-        name: string;
-        data: Uint8Array;
-      }>('export', { excluded: [...selection.excluded] });
+      const excluded = analysis ? [...selection.excluded] : [];
+      let output: Copy;
+      if (paintOnly) {
+        let payload: Record<string, unknown> = {
+          name: analysis?.name,
+          excluded,
+        };
+        let transfer: Transferable[] = [];
+        if (!analysis) {
+          setProgress({ percent: 0, message: '' });
+          const input = await prepareVehicle(engine, ticket);
+          if (!input) return;
+          payload = {
+            name: vehicle!.name,
+            data: input.source,
+            packages: input.bin,
+            excluded,
+          };
+          transfer = input.transfer;
+        }
+        const result = await engine.request<
+          Copy & { saved: number; input: number }
+        >('paint', payload, transfer);
+        if (ticket !== generation.current.value) return;
+        setPaintResult({ saved: result.saved, input: result.input, excluded });
+        output = result;
+      } else {
+        output = await engine.request<Copy>('export', { excluded });
+      }
       if (ticket !== generation.current.value) return;
       const url = URL.createObjectURL(
         new Blob([new Uint8Array(output.data)], {
@@ -501,10 +574,12 @@ export default function Workspace() {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (err) {
-      if (ticket === generation.current.value)
-        setError(String((err as Error).message));
+      if (ticket === generation.current.value) {
+        setSaveError(String((err as Error).message));
+      }
     } finally {
       if (ticket === generation.current.value) {
+        if (paintOnly && !analysis) setProgress({ percent: 0, message: '' });
         busy.current = false;
         setPhase('idle');
       }
@@ -639,6 +714,183 @@ export default function Workspace() {
   const reduction =
     analysis && after !== null ? analysis.current - after : null;
 
+  const titlePhysics = t('フィジックス削減', 'Physics optimization');
+  const titlePaint = t('塗装データ削減', 'Paint cleanup');
+  const paintReady = !!(analysis || (vehicle && definitions.length));
+  const paintName = analysis?.name || vehicle?.name || 'Vehicle.xml';
+  const paintResultMatches =
+    paintResult &&
+    (analysis
+      ? paintResult.excluded.length === selection.excluded.size &&
+        paintResult.excluded.every((id) => selection.excluded.has(id))
+      : paintResult.excluded.length === 0);
+  const toolTabs = (
+    <div
+      className="tool-tabs"
+      role="tablist"
+      tabIndex={-1}
+      aria-label={t('処理を選択', 'Choose an operation')}
+      onKeyDown={(event) => {
+        if (
+          pending ||
+          !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)
+        )
+          return;
+        event.preventDefault();
+        const next = event.key === 'End' || (event.key !== 'Home' && !paintTab);
+        setPaintTab(next);
+        document.getElementById(next ? 'paint-tab' : 'physics-tab')?.focus();
+      }}
+    >
+      <button
+        type="button"
+        role="tab"
+        id="physics-tab"
+        aria-controls="physics-panel"
+        aria-selected={!paintTab}
+        tabIndex={paintTab ? -1 : 0}
+        disabled={pending}
+        onClick={() => setPaintTab(false)}
+      >
+        <Boxes size={20} />
+        {titlePhysics}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="paint-tab"
+        aria-controls="paint-panel"
+        aria-selected={paintTab}
+        tabIndex={paintTab ? 0 : -1}
+        disabled={pending}
+        onClick={() => setPaintTab(true)}
+      >
+        <Paintbrush size={20} />
+        {titlePaint}
+        <span className="new-label" lang="en">
+          New
+        </span>
+      </button>
+    </div>
+  );
+  const physicsControls = (
+    <div className="tool physics">
+      <div className="tool-title">
+        <span>
+          <Boxes />
+        </span>
+        <div>
+          <h3>{titlePhysics}</h3>
+          <p>
+            {t(
+              'ブロック順を変えてShape数を削減',
+              'Reorder blocks to reduce Physics Shapes.',
+            )}
+          </p>
+        </div>
+      </div>
+      <div className="tool-actions">
+        <label className="field-label">
+          <select
+            aria-label={t('探索モード', 'Search mode')}
+            value={mode}
+            disabled={pending}
+            onChange={(e) => setMode(e.target.value)}
+          >
+            <option value="standard">
+              {t('標準 · 64評価', 'Standard · 64 evaluations')}
+            </option>
+            <option value="deep">
+              {t('深掘り · 最大3段階', 'Deep · up to 3 stages')}
+            </option>
+            <option value="thorough">
+              {t('徹底 · 最大6段階', 'Thorough · up to 6 stages')}
+            </option>
+          </select>
+        </label>
+        {pending && phase !== 'saving' && phase !== 'painting' ? (
+          <Button variant="destructive" onClick={stop}>
+            <Square />
+            {t('停止', 'Stop')}
+          </Button>
+        ) : (
+          <Button
+            className="act"
+            disabled={pending || !vehicle || !definitions.length}
+            onClick={() => void analyze()}
+          >
+            <Play />
+            {t('解析を開始', 'Analyze')}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+  const paintControls = (
+    <div
+      role="tabpanel"
+      id="paint-panel"
+      aria-labelledby="paint-tab"
+      hidden={!paintTab}
+    >
+      <div className="tool paint">
+        <div className="paint-explain">
+          <h3>
+            {t('塗装だけを整理したコピーを作成', 'Create a paint-only copy')}
+          </h3>
+          <p>
+            {t(
+              '同じBody内で隠れた面の塗装を省き、単色の立方体の色指定をまとめます。',
+              'Remove hidden paint within each Body and combine uniform cube colors.',
+            )}
+          </p>
+          {analysis && selection.excluded.size > 0 && (
+            <p>
+              {t(
+                `手動で除外した${selection.excluded.size} Bodyの塗装は保持します。`,
+                `Paint is preserved on ${selection.excluded.size} excluded Bodies.`,
+              )}
+            </p>
+          )}
+          <div className="file-flow">
+            <span>{paintName}</span>
+            <ArrowRight />
+            <span>
+              {paintName.replace(/\.xml$/i, '')}_paint.
+              {packages.length ? 'zip' : 'xml'}
+            </span>
+          </div>
+          {!paintReady && (
+            <p>
+              {t(
+                '車両XMLとブロック定義を選んでください。',
+                'Select your XML and definitions.',
+              )}
+            </p>
+          )}
+        </div>
+        <div className="tool-actions">
+          <small>{t('物理解析は不要', 'No physics analysis')}</small>
+          <Button
+            className="act"
+            disabled={pending || !paintReady}
+            onClick={() => void save(true)}
+          >
+            <Download />
+            {phase === 'painting'
+              ? t('削減中…', 'Reducing…')
+              : t('塗装だけ削減して保存', 'Save paint-only copy')}
+          </Button>
+        </div>
+      </div>
+      <div className="paint-foot">
+        {t(
+          '塗装削減後に部品を外すと、隠れていた面の色が変わる場合があります。',
+          'Removing parts later may reveal a different color underneath.',
+        )}
+      </div>
+    </div>
+  );
   return (
     <main className="spso-app">
       <header className="topbar">
@@ -651,7 +903,7 @@ export default function Workspace() {
             alt=""
           />
           <h1>Stormworks Physics Shape Optimizer</h1>
-          <span>WEB · V1.1.0 ALPHA</span>
+          <span>WEB · V1.2.0 ALPHA</span>
         </div>
         <div className="header-actions">
           <a
@@ -949,45 +1201,6 @@ export default function Workspace() {
               </p>
             </details>
           </section>
-          <section>
-            <h2>
-              <span className="step-number">3</span>
-              {t('探索モード', 'Search mode')}
-            </h2>
-            <label className="field-label">
-              <select
-                aria-label={t('探索モード', 'Search mode')}
-                value={mode}
-                disabled={pending}
-                onChange={(e) => setMode(e.target.value)}
-              >
-                <option value="standard">
-                  {t('標準 · 64評価', 'Standard · 64 evaluations')}
-                </option>
-                <option value="deep">
-                  {t('深掘り · 最大3段階', 'Deep · up to 3 stages')}
-                </option>
-                <option value="thorough">
-                  {t('徹底 · 最大6段階', 'Thorough · up to 6 stages')}
-                </option>
-              </select>
-            </label>
-            {pending && phase !== 'saving' ? (
-              <Button variant="destructive" size="lg" onClick={stop}>
-                <Square />
-                {t('停止', 'Stop')}
-              </Button>
-            ) : (
-              <Button
-                size="lg"
-                disabled={pending || !vehicle || !definitions.length}
-                onClick={() => void analyze()}
-              >
-                <Play />
-                {t('解析を開始', 'Start analysis')}
-              </Button>
-            )}
-          </section>
         </aside>
         <footer className="workspace-footer">
           IrisNuiYaMa_164 ·{' '}
@@ -1037,72 +1250,34 @@ export default function Workspace() {
               <h2>
                 {analysis?.name ||
                   vehicle?.name ||
-                  t('解析結果', 'Analysis results')}
+                  t('ビークルの最適化', 'Vehicle optimization')}
               </h2>
             </div>
-            <Button
-              size="lg"
-              disabled={pending || !analysis?.canOptimize}
-              onClick={() => void save()}
-            >
-              <Download />
-              {t(
-                phase === 'saving' ? '保存中…' : '最適化コピーを保存',
-                phase === 'saving' ? 'Saving…' : 'Save optimized copy',
-              )}
-            </Button>
+            {analysis && !paintTab && (
+              <Button
+                size="lg"
+                disabled={pending || !analysis?.canOptimize}
+                onClick={() => void save()}
+              >
+                <Download />
+                {t(
+                  phase === 'saving' ? '保存中…' : '最適化コピーを保存',
+                  phase === 'saving' ? 'Saving…' : 'Save optimized copy',
+                )}
+              </Button>
+            )}
           </div>
-          <div className="metrics">
-            {[
-              [t('現在の予測Shape', 'Shapes before'), analysis?.current],
-              [t('最適化後の予測Shape', 'Shapes after'), after],
-              [t('予測削減数', 'Predicted reduction'), reduction],
-              [t('Component数', 'Components'), analysis?.components],
-            ].map(([label, value], index) => (
-              <div className="metric" key={index}>
-                <span>{label}</span>
-                <strong>
-                  {value == null ? '—' : Number(value).toLocaleString()}
-                  {partial && index < 2 && value != null && <small> + ?</small>}
-                  {index === 2 &&
-                    reduction !== null &&
-                    !partial &&
-                    !!analysis?.current && (
-                      <small>
-                        {((100 * reduction) / analysis.current).toFixed(1)}%
-                      </small>
-                    )}
-                </strong>
-              </div>
-            ))}
-          </div>
-          {!analysis && !error && (pending || progress.message) && (
-            <output className="progress-box" aria-live="polite">
-              <div>
-                <span>
-                  {language === 'en' && /[ぁ-龠]/.test(progress.message)
-                    ? phase === 'idle'
-                      ? 'Stopped'
-                      : phase === 'loading'
-                        ? 'Preparing local engine'
-                        : 'Analyzing vehicle'
-                    : progress.message}
-                </span>
-                <strong>{progress.percent}%</strong>
-              </div>
-              <progress max={100} value={progress.percent} />
-            </output>
-          )}
-          {error && (
+          {toolTabs}
+          {visibleError && (
             <div className="error-panel" role="alert">
               <strong>
                 {t('処理できませんでした', 'Could not complete this operation')}
               </strong>
-              <pre>{analysisErrorMessage(error, language)}</pre>
-              {missingDefinitionId(error) && (
+              <pre>{analysisErrorMessage(visibleError, language)}</pre>
+              {missingDefinitionId(visibleError) && (
                 <details>
                   <summary>{t('技術的な詳細', 'Technical details')}</summary>
-                  <pre>{error}</pre>
+                  <pre>{visibleError}</pre>
                 </details>
               )}
               <p>
@@ -1113,208 +1288,287 @@ export default function Workspace() {
               </p>
             </div>
           )}
-          {analysis && (
-            <p className="result-summary">
-              <output>
-                {t(
-                  `解析完了 · ${analysis.seconds.toFixed(1)}秒`,
-                  `Complete · ${analysis.seconds.toFixed(1)} s`,
-                )}
-                {(partial || after === null) &&
-                  t(' · 一部予測対象外', ' · Partial prediction')}
-              </output>
+
+          {paintControls}
+          {paintTab && paintResult && paintResultMatches && (
+            <output className="paint-success">
+              <FileCheck2 size={20} />
               <span>
-                {analysis.bodies.length}{' '}
-                {analysis.bodies.length === 1 ? 'Body' : 'Bodies'}
-                {selection.excluded.size > 0
-                  ? ` · ${selection.excluded.size} ${t('Bodyを除外', 'Bodies excluded')}`
-                  : ''}
+                <b>{t('塗装データ削減後のXML', 'Paint-only XML')}</b>{' '}
+                {paintResult.input.toLocaleString()} B →{' '}
+                {(paintResult.input - paintResult.saved).toLocaleString()} B
               </span>
-            </p>
+              <strong>
+                {paintResult.saved === 0
+                  ? t('変更なし（0 B）', 'Unchanged (0 B)')
+                  : `−${paintResult.saved.toLocaleString()} B (${((100 * paintResult.saved) / paintResult.input).toFixed(2)}%)`}
+              </strong>
+            </output>
           )}
-          <div className="preview-panel" ref={previewPanel}>
-            <div className="preview-toolbar">
-              <div className="view-tabs">
-                <button
-                  disabled={!analysis}
-                  aria-pressed={!management}
-                  onClick={() => {
-                    setManagement(false);
-                    setHovered(null);
-                  }}
-                >
-                  <Box size={15} />
-                  {t('3Dプレビュー', '3D preview')}
-                </button>
-                <button
-                  disabled={!analysis}
-                  aria-pressed={management}
-                  onClick={() => {
-                    setManagement(true);
-                    setHovered(null);
-                  }}
-                >
-                  <Layers size={15} />
-                  {t('ボディ管理', 'Body management')}
-                </button>
+          <div
+            role="tabpanel"
+            id="physics-panel"
+            aria-labelledby="physics-tab"
+            hidden={paintTab}
+          >
+            {physicsControls}
+            {analysis && (
+              <div className="metrics">
+                {[
+                  [t('現在の予測Shape', 'Shapes before'), analysis?.current],
+                  [t('最適化後の予測Shape', 'Shapes after'), after],
+                  [t('予測削減数', 'Predicted reduction'), reduction],
+                  [t('Component数', 'Components'), analysis?.components],
+                ].map(([label, value], index) => (
+                  <div className="metric" key={index}>
+                    <span>{label}</span>
+                    <strong>
+                      {value == null ? '—' : Number(value).toLocaleString()}
+                      {partial && index < 2 && value != null && (
+                        <small> + ?</small>
+                      )}
+                      {index === 2 &&
+                        reduction !== null &&
+                        !partial &&
+                        !!analysis?.current && (
+                          <small>
+                            {((100 * reduction) / analysis.current).toFixed(1)}%
+                          </small>
+                        )}
+                    </strong>
+                  </div>
+                ))}
               </div>
-              <div className="view-actions">
-                <fieldset
-                  className="compare-toggle"
-                  aria-label={t('表示する状態', 'Preview state')}
-                >
+            )}
+            {!analysis &&
+              !visibleError &&
+              phase !== 'painting' &&
+              (pending || progress.message) && (
+                <output className="progress-box" aria-live="polite">
+                  <div>
+                    <span>
+                      {language === 'en' && /[ぁ-龠]/.test(progress.message)
+                        ? phase === 'idle'
+                          ? 'Stopped'
+                          : phase === 'loading'
+                            ? 'Preparing local engine'
+                            : 'Analyzing vehicle'
+                        : progress.message}
+                    </span>
+                    <strong>{progress.percent}%</strong>
+                  </div>
+                  <progress max={100} value={progress.percent} />
+                </output>
+              )}
+            {analysis && (
+              <p className="result-summary">
+                <output>
+                  {t(
+                    `解析完了 · ${analysis.seconds.toFixed(1)}秒`,
+                    `Complete · ${analysis.seconds.toFixed(1)} s`,
+                  )}
+                  {(partial || after === null) &&
+                    t(' · 一部予測対象外', ' · Partial prediction')}
+                </output>
+                <span>
+                  {analysis.bodies.length}{' '}
+                  {analysis.bodies.length === 1 ? 'Body' : 'Bodies'}
+                  {selection.excluded.size > 0
+                    ? ` · ${selection.excluded.size} ${t('Bodyを除外', 'Bodies excluded')}`
+                    : ''}
+                </span>
+              </p>
+            )}
+            <div className="preview-panel" ref={previewPanel}>
+              <div className="preview-toolbar">
+                <div className="view-tabs">
                   <button
                     disabled={!analysis}
-                    aria-pressed={!optimized}
-                    onClick={() => setOptimized(false)}
-                  >
-                    {t('現在', 'Current')}
-                  </button>
-                  <button
-                    disabled={!analysis || after === null}
-                    aria-pressed={optimized}
-                    onClick={() => setOptimized(true)}
-                  >
-                    {t('最適化後', 'Optimized')}
-                  </button>
-                </fieldset>
-                <button
-                  disabled={!analysis}
-                  title={t('視点リセット', 'Reset view')}
-                  aria-label={t('視点リセット', 'Reset view')}
-                  onClick={() => setResetKey((n) => n + 1)}
-                >
-                  <RotateCcw size={18} />
-                </button>
-                {canExpand && (
-                  <button
-                    disabled={!analysis}
-                    aria-label={
-                      fullscreen
-                        ? t('全画面を終了', 'Exit fullscreen')
-                        : t('全画面表示', 'Fullscreen')
-                    }
-                    title={
-                      fullscreen
-                        ? t('全画面を終了', 'Exit fullscreen')
-                        : t('全画面表示', 'Fullscreen')
-                    }
-                    onClick={async () => {
-                      try {
-                        if (fullscreen) await document.exitFullscreen();
-                        else await previewPanel.current?.requestFullscreen();
-                      } catch {
-                        setCanExpand(false);
-                      }
+                    aria-pressed={!management}
+                    onClick={() => {
+                      setManagement(false);
+                      setHovered(null);
                     }}
                   >
-                    {fullscreen ? (
-                      <Minimize size={18} />
-                    ) : (
-                      <Maximize size={18} />
-                    )}
+                    <Box size={15} />
+                    {t('3Dプレビュー', '3D preview')}
                   </button>
-                )}
-              </div>
-            </div>
-            {analysis ? (
-              <BodyPreviewLayout
-                management={management}
-                layers={
-                  <BodyManagementPanel
-                    bodies={analysis.bodies}
-                    rows={rows}
-                    history={history}
-                    dispatch={dispatch}
-                    filter={filter}
-                    setFilter={setFilter}
-                    sort={sort}
-                    setSort={setSort}
-                    descending={descending}
-                    setDescending={setDescending}
-                    ghost={ghost}
-                    setGhost={setGhost}
-                    ghostOpacity={ghostOpacity}
-                    setGhostOpacity={setGhostOpacity}
-                    idleOpacity={idleOpacity}
-                    setIdleOpacity={setIdleOpacity}
-                    hovered={hovered}
-                    onHover={setHovered}
-                    pending={pending}
-                    t={t}
-                  />
-                }
-              >
-                <div className="preview-stage">
-                  {management && (
-                    <div className="body-selection-summary" aria-live="polite">
-                      {selectedBodies.length
-                        ? t(
-                            `${selectedBodies.length === 1 ? 'Body ' + selectedBodies[0].index : selectedBodies.length + ' Body'} 選択 · ${selectedCurrent} → ${selectedAfter} Shapes`,
-                            `${selectedBodies.length === 1 ? 'Body ' + selectedBodies[0].index : selectedBodies.length + ' Bodies'} selected · ${selectedCurrent} → ${selectedAfter} Shapes`,
-                          )
-                        : t(
-                            '未選択 · Bodyをクリックして選択',
-                            'No selection · Click a Body to select',
-                          )}
-                    </div>
+                  <button
+                    disabled={!analysis}
+                    aria-pressed={management}
+                    onClick={() => {
+                      setManagement(true);
+                      setHovered(null);
+                    }}
+                  >
+                    <Layers size={15} />
+                    {t('ボディ管理', 'Body management')}
+                  </button>
+                </div>
+                <div className="view-actions">
+                  <fieldset
+                    className="compare-toggle"
+                    aria-label={t('表示する状態', 'Preview state')}
+                  >
+                    <button
+                      disabled={!analysis}
+                      aria-pressed={!optimized}
+                      onClick={() => setOptimized(false)}
+                    >
+                      {t('現在', 'Current')}
+                    </button>
+                    <button
+                      disabled={!analysis || after === null}
+                      aria-pressed={optimized}
+                      onClick={() => setOptimized(true)}
+                    >
+                      {t('最適化後', 'Optimized')}
+                    </button>
+                  </fieldset>
+                  <button
+                    disabled={!analysis}
+                    title={t('視点リセット', 'Reset view')}
+                    aria-label={t('視点リセット', 'Reset view')}
+                    onClick={() => setResetKey((n) => n + 1)}
+                  >
+                    <RotateCcw size={18} />
+                  </button>
+                  {canExpand && (
+                    <button
+                      disabled={!analysis}
+                      aria-label={
+                        fullscreen
+                          ? t('全画面を終了', 'Exit fullscreen')
+                          : t('全画面表示', 'Fullscreen')
+                      }
+                      title={
+                        fullscreen
+                          ? t('全画面を終了', 'Exit fullscreen')
+                          : t('全画面表示', 'Fullscreen')
+                      }
+                      onClick={async () => {
+                        try {
+                          if (fullscreen) await document.exitFullscreen();
+                          else await previewPanel.current?.requestFullscreen();
+                        } catch {
+                          setCanExpand(false);
+                        }
+                      }}
+                    >
+                      {fullscreen ? (
+                        <Minimize size={18} />
+                      ) : (
+                        <Maximize size={18} />
+                      )}
+                    </button>
                   )}
-                  <PhysicsPreview
-                    analysis={analysis}
-                    optimized={optimized}
-                    management={management}
-                    {...selection}
-                    ghost={ghost}
-                    ghostOpacity={ghostOpacity}
-                    idleOpacity={idleOpacity}
-                    resetKey={resetKey}
-                    focusKey={focusKey}
-                    onPick={pick}
-                    hovered={hovered}
-                    onHover={setHovered}
-                    errorLabel={t(
-                      '3D描画を利用できません。解析・XML保存はそのまま利用できます。ページを再読み込みするかWebGL対応ブラウザをご利用ください。',
-                      '3D rendering is unavailable. Analysis and saving still work. Reload or use a WebGL-capable browser.',
+                </div>
+              </div>
+              {analysis ? (
+                <BodyPreviewLayout
+                  management={management}
+                  layers={
+                    <BodyManagementPanel
+                      bodies={analysis.bodies}
+                      rows={rows}
+                      history={history}
+                      dispatch={dispatch}
+                      filter={filter}
+                      setFilter={setFilter}
+                      sort={sort}
+                      setSort={setSort}
+                      descending={descending}
+                      setDescending={setDescending}
+                      ghost={ghost}
+                      setGhost={setGhost}
+                      ghostOpacity={ghostOpacity}
+                      setGhostOpacity={setGhostOpacity}
+                      idleOpacity={idleOpacity}
+                      setIdleOpacity={setIdleOpacity}
+                      hovered={hovered}
+                      onHover={setHovered}
+                      pending={pending}
+                      t={t}
+                    />
+                  }
+                >
+                  <div className="preview-stage">
+                    {management && (
+                      <div
+                        className="body-selection-summary"
+                        aria-live="polite"
+                      >
+                        {selectedBodies.length
+                          ? t(
+                              `${selectedBodies.length === 1 ? 'Body ' + selectedBodies[0].index : selectedBodies.length + ' Body'} 選択 · ${selectedCurrent} → ${selectedAfter} Shapes`,
+                              `${selectedBodies.length === 1 ? 'Body ' + selectedBodies[0].index : selectedBodies.length + ' Bodies'} selected · ${selectedCurrent} → ${selectedAfter} Shapes`,
+                            )
+                          : t(
+                              '未選択 · Bodyをクリックして選択',
+                              'No selection · Click a Body to select',
+                            )}
+                      </div>
                     )}
-                  />
+                    <PhysicsPreview
+                      analysis={analysis}
+                      optimized={optimized}
+                      management={management}
+                      {...selection}
+                      ghost={ghost}
+                      ghostOpacity={ghostOpacity}
+                      idleOpacity={idleOpacity}
+                      resetKey={resetKey}
+                      focusKey={focusKey}
+                      onPick={pick}
+                      hovered={hovered}
+                      onHover={setHovered}
+                      errorLabel={t(
+                        '3D描画を利用できません。解析・XML保存はそのまま利用できます。ページを再読み込みするかWebGL対応ブラウザをご利用ください。',
+                        '3D rendering is unavailable. Analysis and saving still work. Reload or use a WebGL-capable browser.',
+                      )}
+                    />
+                  </div>
+                </BodyPreviewLayout>
+              ) : (
+                <div className="empty-preview">
+                  <div className="preview-mark" aria-hidden="true">
+                    <Box size={44} strokeWidth={1.4} />
+                  </div>
+                  <p>
+                    {pending
+                      ? t('解析中…', 'Analyzing…')
+                      : !vehicle
+                        ? t('車両XMLを選んでください', 'Choose a vehicle XML')
+                        : !definitions.length
+                          ? t(
+                              'ブロック定義を選んでください',
+                              'Choose your block definitions',
+                            )
+                          : t(
+                              '「解析を開始」で3Dプレビューを表示',
+                              'Start analysis to view the 3D preview',
+                            )}
+                  </p>
+                  {!vehicle && !pending && (
+                    <Button
+                      variant="outline"
+                      onClick={() => void analyze(true)}
+                    >
+                      <Play />
+                      {t('サンプルで試す', 'Try the sample')}
+                    </Button>
+                  )}
                 </div>
-              </BodyPreviewLayout>
-            ) : (
-              <div className="empty-preview">
-                <div className="preview-mark" aria-hidden="true">
-                  <Box size={44} strokeWidth={1.4} />
+              )}
+              {analysis && (
+                <div className="preview-hints">
+                  {t(
+                    '左ドラッグ：回転  ·  右ドラッグ：移動  ·  ホイール：ズーム',
+                    'Left drag: rotate  ·  Right drag: pan  ·  Wheel: zoom',
+                  )}
                 </div>
-                <p>
-                  {pending
-                    ? t('解析中…', 'Analyzing…')
-                    : !vehicle
-                      ? t('車両XMLを選んでください', 'Choose a vehicle XML')
-                      : !definitions.length
-                        ? t(
-                            'ブロック定義を選んでください',
-                            'Choose your block definitions',
-                          )
-                        : t(
-                            '「解析を開始」で3Dプレビューを表示',
-                            'Start analysis to view the 3D preview',
-                          )}
-                </p>
-                {!vehicle && !pending && (
-                  <Button variant="outline" onClick={() => void analyze(true)}>
-                    <Play />
-                    {t('サンプルで試す', 'Try the sample')}
-                  </Button>
-                )}
-              </div>
-            )}
-            {analysis && (
-              <div className="preview-hints">
-                {t(
-                  '左ドラッグ：回転  ·  右ドラッグ：移動  ·  ホイール：ズーム',
-                  'Left drag: rotate  ·  Right drag: pan  ·  Wheel: zoom',
-                )}
-              </div>
-            )}
+              )}
+            </div>
           </div>
           <div className="below-preview">
             <details>
@@ -1324,41 +1578,45 @@ export default function Workspace() {
               </summary>
               <p className="muted">
                 {t(
-                  'ビークルXMLとDefinitionsを読み込み、解析を開始します。結果を確認したら、最適化コピーを保存してください。',
-                  'Load your vehicle XML and Definitions, then start analysis. Review the results and save an optimized copy.',
+                  'XMLとDefinitionsを選択します。フィジックスは解析後に最適化コピーを保存します。塗装だけなら解析せずに保存できます。',
+                  'Load an XML and Definitions. Analyze to save a physics-optimized copy, or save a paint-only copy directly.',
                 )}
               </p>
             </details>
-            <BodyManagementHelp t={t} />
-            <details>
-              <summary>
-                {t('詳細ログ・注意事項', 'Detailed log & limitations')}
-                <ChevronDown size={16} />
-              </summary>
-              <p className="muted">
-                {t(
-                  '大切な車両はバックアップし、結果をゲーム内F2表示で確認してください。処理できるサイズは、ブラウザと端末の空きメモリによって異なります。',
-                  'Keep backups and check results with the in-game F2 view. Supported vehicle size depends on your browser and available device memory.',
-                )}
-              </p>
-              {partial && (
-                <p className="warning">
-                  {t(
-                    '「+ ?」は予測できない部分を含む参考値です。これらのComponentは保持します。',
-                    '“+ ?” means some parts are excluded from prediction. Those components are preserved.',
+            {!paintTab && (
+              <>
+                <BodyManagementHelp t={t} />
+                <details>
+                  <summary>
+                    {t('詳細ログ・注意事項', 'Detailed log & limitations')}
+                    <ChevronDown size={16} />
+                  </summary>
+                  <p className="muted">
+                    {t(
+                      '大切な車両はバックアップし、結果をゲーム内F2表示で確認してください。処理できるサイズは、ブラウザと端末の空きメモリによって異なります。',
+                      'Keep backups and check results with the in-game F2 view. Supported vehicle size depends on your browser and available device memory.',
+                    )}
+                  </p>
+                  {partial && (
+                    <p className="warning">
+                      {t(
+                        '「+ ?」は予測できない部分を含む参考値です。これらのComponentは保持します。',
+                        '“+ ?” means some parts are excluded from prediction. Those components are preserved.',
+                      )}
+                    </p>
                   )}
-                </p>
-              )}
-              {analysis?.warnings.map((warning, i) => (
-                <p className="warning" key={i}>
-                  {warning}
-                </p>
-              ))}
-              <pre>
-                {logs.join('\n') ||
-                  t('まだ解析していません。', 'No analysis yet.')}
-              </pre>
-            </details>
+                  {analysis?.warnings.map((warning, i) => (
+                    <p className="warning" key={i}>
+                      {warning}
+                    </p>
+                  ))}
+                  <pre>
+                    {logs.join('\n') ||
+                      t('まだ解析していません。', 'No analysis yet.')}
+                  </pre>
+                </details>
+              </>
+            )}
           </div>
         </section>
       </div>

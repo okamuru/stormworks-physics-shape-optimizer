@@ -13,6 +13,8 @@ install()
 
 from swphysics.app_service import analyze_vehicle, apply_manual_body_exclusions, save_analyzed_vehicle_copy
 from swphysics.viewer import stormworks_preview_mesh
+from swphysics.paint import save_paint_copy
+from swphysics.definitions import component_bin_files
 
 ROOT = Path('/spso-data')
 DEFINITIONS = ROOT / 'definitions'
@@ -67,7 +69,11 @@ def make_demo():
     reset_work()
     target = WORK / 'demo-definitions'
     target.mkdir()
-    definition = ET.Element('definition', {'name': 'Demo cube'})
+    definition = ET.Element('definition', {'name': 'Demo cube', 'type': '0'})
+    paint = ET.SubElement(definition, 'surfaces')
+    for orientation in (4, 5, 2, 3, 1, 0):
+        face = ET.SubElement(paint, 'surface', {'orientation': str(orientation), 'shape': '1'})
+        ET.SubElement(face, 'position')
     voxel = ET.SubElement(ET.SubElement(definition, 'voxels'), 'voxel', {'flags': '1'})
     ET.SubElement(voxel, 'position')
     surfaces = ET.SubElement(definition, 'buoyancy_surfaces')
@@ -82,6 +88,7 @@ def make_demo():
     # A three-cell stem with two overhanging layers, deliberately ordered by layer.
     for x, y, z in ((0,0,0), (1,0,0), (2,0,0), (0,1,0), (0,2,0), (0,2,1), (0,3,0)):
         obj = ET.SubElement(ET.SubElement(components, 'c', {'d': '01_block'}), 'o', {'r': '1,0,0,0,1,0,0,0,1'})
+        obj.set('sc', '6,DBD3,DBD3,DBD3,DBD3,182444,182444')
         ET.SubElement(obj, 'vp', {'x': str(x), 'y': str(y), 'z': str(z)})
     ET.ElementTree(vehicle).write(WORK / 'demo.xml', encoding='utf-8', xml_declaration=True)
     return str(target)
@@ -128,12 +135,33 @@ def export_copy(excluded_json):
     effective = apply_manual_body_exclusions(_analysis, excluded)
     destination = WORK / (_analysis.vehicle_path.stem + '_optimized.xml')
     output = save_analyzed_vehicle_copy(effective, destination, force=True)
-    package = output.report.component_package_path
+    return _package(destination, output.report.component_package_path)
+
+
+def export_paint(name, excluded_json):
+    source = WORK / safe_name(name)
+    if _analysis is not None and source != _analysis.vehicle_path:
+        raise ValueError('Vehicle selection changed')
+    definitions = _analysis.definitions_path if _analysis else DEFINITIONS
+    destination = WORK / (source.stem + '_paint.xml')
+    output = save_paint_copy(
+        source, destination, definitions, force=True,
+        excluded_bodies=json.loads(excluded_json),
+        source_sha256=_analysis.source_sha256 if _analysis else '',
+    )
+    package = output.package.output_root
+    return json.dumps({
+        'path': _package(destination, package if package.is_dir() else None),
+        'saved': output.stats.saved_bytes, 'input': output.stats.input_bytes,
+    })
+
+
+def _package(destination, package):
     if package is not None:
         archive_path = destination.with_suffix('.zip')
         with zipfile.ZipFile(archive_path, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.write(destination, destination.name)
-            for item in sorted(package.glob('*.bin')):
+            for item in component_bin_files(package):
                 archive.write(item, package.name + '/' + item.name)
         destination = archive_path
     return str(destination)

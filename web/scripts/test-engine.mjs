@@ -102,6 +102,26 @@ await engine.definitions([{ name: '01_block.xml', data: demoDefinition }]);
 let reloaded = engine.analyze(saved.name, 'standard', false, 1);
 assert.equal(reloaded.current, result.optimized);
 assert.equal(engine.native.stats().liveHandles, 0);
+// The Web file picker also accepts mixed-case extensions. Verify the archive
+// itself on the case-sensitive filesystem used by the browser worker.
+const attachments = [
+  { name: 'one.bin', data: Uint8Array.of(0, 255, 7) },
+  { name: 'two.BIN', data: Uint8Array.of(1, 0, 2) },
+  { name: 'three.BiN', data: Uint8Array.of(3, 5, 8) },
+];
+engine.vehicle('demo.xml', saved.data, attachments);
+const packaged = engine.paint('demo.xml');
+assert.equal(packaged.name, 'demo_paint.zip');
+engine.python.runPython(`
+from zipfile import ZipFile
+from pathlib import Path
+with ZipFile('/spso-data/work/demo_paint.zip') as z:
+    assert sorted(z.namelist()) == sorted([
+        'demo_paint.xml', 'demo_paint/one.bin', 'demo_paint/two.BIN', 'demo_paint/three.BiN'
+    ])
+    for filename in ('one.bin', 'two.BIN', 'three.BiN'):
+        assert z.read('demo_paint/' + filename) == (Path('/spso-data/work/demo') / filename).read_bytes()
+`);
 console.log(
   JSON.stringify({
     test: 'demo-roundtrip',
@@ -128,10 +148,13 @@ if (vehiclePath && definitionsPath) {
   const packages = [];
   const packagePath = vehiclePath.replace(/\.xml$/i, '');
   for (const name of await readdir(packagePath).catch(() => [])) {
-    if (name.endsWith('.bin'))
+    if (/\.bin$/i.test(name) && !name.startsWith('._'))
       packages.push({ name, data: await readFile(resolve(packagePath, name)) });
   }
   engine.vehicle(name, source, packages);
+  const beforePaint = engine.native.stats().scoreCalls;
+  const paintOnly = engine.paint(name);
+  assert.equal(engine.native.stats().scoreCalls, beforePaint);
   result = engine.analyze(
     name,
     'standard',
@@ -139,6 +162,21 @@ if (vehiclePath && definitionsPath) {
     Number(evaluationText || 64),
   );
   saved = engine.export([]);
+  const scoreCount = engine.native.stats().scoreCalls;
+  const painted = engine.paint(name);
+  if (painted.name.endsWith('.xml'))
+    assert.deepEqual(painted.data, paintOnly.data);
+  assert.equal(engine.native.stats().scoreCalls, scoreCount);
+  assert.equal(painted.input, source.length);
+  if (painted.name.endsWith('.xml')) {
+    assert.equal(painted.input - painted.saved, painted.data.length);
+    const lockedPaint = engine.paint(
+      name,
+      result.bodies.map((body) => body.index),
+    );
+    assert.deepEqual(Buffer.from(lockedPaint.data), source);
+  }
+  console.log('Paint-only savings:', painted.saved);
   const allExcluded = engine.export(result.bodies.map((body) => body.index));
   if (allExcluded.name.endsWith('.xml'))
     assert.deepEqual(Buffer.from(allExcluded.data), source);

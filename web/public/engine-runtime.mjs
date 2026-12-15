@@ -98,6 +98,19 @@ export async function createEngine({
       };
       return result;
     },
+    paint(name, excluded = []) {
+      if (!Array.isArray(excluded) || !excluded.every(Number.isInteger))
+        throw new Error('Invalid Body selection');
+      const { path, saved, input } = JSON.parse(
+        api.export_paint(safeName(name), JSON.stringify(excluded)),
+      );
+      return {
+        name: path.split('/').at(-1),
+        data: python.FS.readFile(path).slice(),
+        saved,
+        input,
+      };
+    },
     export(excluded = []) {
       if (!Array.isArray(excluded) || !excluded.every(Number.isInteger))
         throw new Error('Invalid Body selection');

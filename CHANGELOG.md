@@ -1,5 +1,21 @@
 # Changelog
 
+## Web V1.2.0 Alpha — 2026-12-16
+
+### 日本語
+
+- 「フィジックス削減」と「塗装データ削減」を別々のタブから使えるようになりました。塗装だけを削減する場合は物理解析が不要で、ブロックの順序も変わりません。
+- 同じBody内で完全に隠れていると判定できた面の塗装を省き、単色の立方体の色指定をまとめます。ボディ管理で手動で除外したBodyの塗装は保持します。
+- 保存後にXMLの容量がどれだけ減ったかをバイト数と割合で確認できます。
+- 拡張子が `.BIN` や `.BiN` のComponent MODファイルが読み込みや保存時に抜ける問題を修正しました。
+
+### English
+
+- **Physics optimization** and **Paint cleanup** now have separate tabs. Paint cleanup preserves block order and works without physics analysis.
+- Paint cleanup removes redundant paint from faces confirmed to be fully hidden within the same Body and combines color settings on single-color cubes. Bodies you exclude in Body Management keep their original paint.
+- After saving, you can see how much smaller the XML is in bytes and as a percentage.
+- Fixed an issue that could cause Component MOD files with extensions such as `.BIN` or `.BiN` to be skipped when loading or saving.
+
 ## Web V1.1.0 Alpha — 2026-12-15
 
 ### 日本語

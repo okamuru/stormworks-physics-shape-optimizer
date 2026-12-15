@@ -139,6 +139,7 @@ export function PhysicsPreview(props: Props) {
     const resize = new ResizeObserver(() => {
       const width = element.clientWidth,
         height = element.clientHeight;
+      if (!width || !height) return;
       renderer.setSize(width, height);
       view.resize(width, height);
       render();

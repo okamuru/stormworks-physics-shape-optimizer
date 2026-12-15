@@ -50,10 +50,13 @@ self.onmessage = async ({ data: message }) => {
         payload.mode,
         !!payload.demo,
       );
+    } else if (action === 'paint') {
+      if (payload.data) engine.vehicle(payload.name, payload.data, payload.packages);
+      result = engine.paint(payload.name, payload.excluded);
     } else if (action === 'export') {
       result = engine.export(payload.excluded);
     } else throw new Error('Unknown operation');
-    const transfers = action === 'export' ? [result.data.buffer] : [];
+    const transfers = result.data ? [result.data.buffer] : [];
     self.postMessage({ id, result }, transfers);
   } catch (error) {
     self.postMessage({ id, error: String(error?.message || error) });

@@ -19,9 +19,10 @@ export function BodyPreviewLayout({
   const container = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) =>
-      setNarrow(entry.contentRect.width < 720),
-    );
+    const observer = new ResizeObserver(([entry]) => {
+      // A hidden physics tab has no layout. Keep the current split until it returns.
+      if (entry.contentRect.width > 0) setNarrow(entry.contentRect.width < 720);
+    });
     observer.observe(container.current!);
     return () => observer.disconnect();
   }, []);
